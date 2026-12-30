@@ -106,7 +106,7 @@ async function executeSingleOperation(userId, op) {
 
         if (normMethod === 'PATCH' || normMethod === 'PUT') {
             const taskId = payload.id || normEndpoint.split('/').filter(Boolean).pop();
-            const check = await db.query('SELECT * FROM tasks WHERE id = $1 AND user_id = $2;', [taskId, userId]);
+            const check = await db.query('SELECT * FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL;', [taskId, userId]);
             if (check.rows.length === 0) {
                 return { client_operation_id, status: 'NOT_FOUND', statusCode: 404, error: { message: 'Tugas tidak ditemukan' } };
             }

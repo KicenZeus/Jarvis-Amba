@@ -10,7 +10,7 @@ const db = require('../../../db');
 router.get('/', authenticateJwt, async (req, res) => {
     try {
         const { status, limit = 50 } = req.query;
-        let query = 'SELECT * FROM tasks WHERE user_id = $1';
+        let query = 'SELECT * FROM tasks WHERE user_id = $1 AND deleted_at IS NULL';
         const params = [req.user.id];
 
         if (status) {
@@ -61,7 +61,7 @@ router.patch('/:id', authenticateJwt, async (req, res) => {
     const { title, description, status, priority, base_version, version } = req.body;
 
     try {
-        const check = await db.query('SELECT * FROM tasks WHERE id = $1 AND user_id = $2;', [taskId, req.user.id]);
+        const check = await db.query('SELECT * FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL;', [taskId, req.user.id]);
         if (check.rows.length === 0) {
             return res.apiError('NOT_FOUND', 'Tugas tidak ditemukan', [], 404);
         }
@@ -82,7 +82,15 @@ router.patch('/:id', authenticateJwt, async (req, res) => {
 
         if (title !== undefined) { params.push(title.trim()); updates.push(`title = $${params.length}`); }
         if (description !== undefined) { params.push(description); updates.push(`description = $${params.length}`); }
-        if (status !== undefined) { params.push(status); updates.push(`status = $${params.length}`); }
+        if (status !== undefined) {
+            params.push(status);
+            updates.push(`status = $${params.length}`);
+            if (status === 'completed') {
+                updates.push('completed_at = NOW()');
+            } else if (status === 'pending' || status === 'in_progress') {
+                updates.push('completed_at = NULL');
+            }
+        }
         if (priority !== undefined) { params.push(priority); updates.push(`priority = $${params.length}`); }
 
         if (updates.length === 0) {
@@ -105,7 +113,7 @@ router.patch('/:id', authenticateJwt, async (req, res) => {
  */
 router.delete('/:id', authenticateJwt, async (req, res) => {
     try {
-        const result = await db.query('DELETE FROM tasks WHERE id = $1 AND user_id = $2 RETURNING id;', [req.params.id, req.user.id]);
+        const result = await db.query('DELETE FROM tasks WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id;', [req.params.id, req.user.id]);
         if (result.rows.length === 0) {
             return res.apiError('NOT_FOUND', 'Tugas tidak ditemukan', [], 404);
         }

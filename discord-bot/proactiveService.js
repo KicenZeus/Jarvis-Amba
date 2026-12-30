@@ -352,78 +352,102 @@ async function resolveProactiveChannel(client, user) {
     return null;
 }
 
+let isProactiveRunning = false;
+
 /**
  * Memeriksa dan mengirimkan Daily Briefing & Daily Recap secara otomatis
+ * Dilengkapi in-flight mutex dan atomic DB claim berbasis tanggal WIB
+ * agar tidak pernah terjadi pengiriman ganda saat siklus > 30 detik.
  */
 async function checkAndSendProactiveMessages(client = null) {
+    if (isProactiveRunning) {
+        return;
+    }
+    isProactiveRunning = true;
+
     try {
-        // Ambil waktu jam:menit saat ini di WIB secara akurat
+        // Ambil waktu jam:menit dan tanggal saat ini di WIB secara akurat
+        const now = new Date();
         const currentTimeStr = new Intl.DateTimeFormat('en-GB', {
             timeZone: 'Asia/Jakarta',
             hour: '2-digit',
             minute: '2-digit',
             hour12: false,
-        }).format(new Date());
+        }).format(now);
+        const wibToday = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Jakarta',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+        }).format(now); // YYYY-MM-DD
 
-        // 1. DAILY BRIEFING
+        // 1. DAILY BRIEFING (Atomic claim sebelum kirim agar kebal overlap & multi-instance)
         const briefingUsers = await db.query(
-            `SELECT id, display_name, callsign, briefing_channel_id, daily_briefing_time 
-             FROM users 
-             WHERE daily_briefing_enabled = TRUE 
-               AND (last_briefing_date IS NULL OR last_briefing_date < CURRENT_DATE)
-               AND daily_briefing_time <= $1;`,
-            [currentTimeStr]
+            `UPDATE users
+             SET last_briefing_date = $2::date
+             WHERE daily_briefing_enabled = TRUE
+               AND (last_briefing_date IS NULL OR last_briefing_date < $2::date)
+               AND daily_briefing_time <= $1
+             RETURNING id, display_name, callsign, briefing_channel_id, daily_briefing_time;`,
+            [currentTimeStr, wibToday]
         );
 
         for (const u of briefingUsers.rows) {
-            const text = await getBriefingContent(u.id);
-            const smartRes = await sendSmartNotification({
-                userId: u.id,
-                eventType: 'DAILY_BRIEFING',
-                text: text,
-                context: { channelId: u.briefing_channel_id },
-                discordClient: client,
-            });
+            try {
+                const text = await getBriefingContent(u.id);
+                const smartRes = await sendSmartNotification({
+                    userId: u.id,
+                    eventType: 'DAILY_BRIEFING',
+                    text: text,
+                    context: { channelId: u.briefing_channel_id },
+                    discordClient: client,
+                });
 
-            if (smartRes.success) {
-                await db.query('UPDATE users SET last_briefing_date = CURRENT_DATE WHERE id = $1', [u.id]);
-                await db.query(
-                    'INSERT INTO proactive_logs (user_id, type, channel_id, content, status) VALUES ($1, $2, $3, $4, $5)',
-                    [u.id, 'DAILY_BRIEFING', u.briefing_channel_id || 'SMART_ROUTED', text, 'SENT']
-                ).catch(() => {});
-                const channelsStr = smartRes.results.filter(r => r.success).map(r => r.channel).join(', ');
-                console.log(`☀️ Daily Briefing berhasil dikirim ke user ${u.display_name || u.id} via [${channelsStr}]`);
+                if (smartRes.success) {
+                    await db.query(
+                        'INSERT INTO proactive_logs (user_id, type, channel_id, content, status) VALUES ($1, $2, $3, $4, $5)',
+                        [u.id, 'DAILY_BRIEFING', u.briefing_channel_id || 'SMART_ROUTED', text, 'SENT']
+                    ).catch(() => {});
+                    const channelsStr = smartRes.results.filter(r => r.success).map(r => r.channel).join(', ');
+                    console.log(`☀️ Daily Briefing berhasil dikirim ke user ${u.display_name || u.id} via [${channelsStr}]`);
+                }
+            } catch (userErr) {
+                console.error(`⚠️ Gagal kirim Daily Briefing ke ${u.id}:`, userErr.message);
             }
         }
 
-        // 2. DAILY RECAP
+        // 2. DAILY RECAP (Atomic claim sebelum kirim)
         const recapUsers = await db.query(
-            `SELECT id, display_name, callsign, briefing_channel_id, daily_recap_time 
-             FROM users 
-             WHERE daily_recap_enabled = TRUE 
-               AND (last_recap_date IS NULL OR last_recap_date < CURRENT_DATE)
-               AND daily_recap_time <= $1;`,
-            [currentTimeStr]
+            `UPDATE users
+             SET last_recap_date = $2::date
+             WHERE daily_recap_enabled = TRUE
+               AND (last_recap_date IS NULL OR last_recap_date < $2::date)
+               AND daily_recap_time <= $1
+             RETURNING id, display_name, callsign, briefing_channel_id, daily_recap_time;`,
+            [currentTimeStr, wibToday]
         );
 
         for (const u of recapUsers.rows) {
-            const text = await getRecapContent(u.id);
-            const smartRes = await sendSmartNotification({
-                userId: u.id,
-                eventType: 'DAILY_RECAP',
-                text: text,
-                context: { channelId: u.briefing_channel_id },
-                discordClient: client,
-            });
+            try {
+                const text = await getRecapContent(u.id);
+                const smartRes = await sendSmartNotification({
+                    userId: u.id,
+                    eventType: 'DAILY_RECAP',
+                    text: text,
+                    context: { channelId: u.briefing_channel_id },
+                    discordClient: client,
+                });
 
-            if (smartRes.success) {
-                await db.query('UPDATE users SET last_recap_date = CURRENT_DATE WHERE id = $1', [u.id]);
-                await db.query(
-                    'INSERT INTO proactive_logs (user_id, type, channel_id, content, status) VALUES ($1, $2, $3, $4, $5)',
-                    [u.id, 'DAILY_RECAP', u.briefing_channel_id || 'SMART_ROUTED', text, 'SENT']
-                ).catch(() => {});
-                const channelsStr = smartRes.results.filter(r => r.success).map(r => r.channel).join(', ');
-                console.log(`📊 Daily Recap berhasil dikirim ke user ${u.display_name || u.id} via [${channelsStr}]`);
+                if (smartRes.success) {
+                    await db.query(
+                        'INSERT INTO proactive_logs (user_id, type, channel_id, content, status) VALUES ($1, $2, $3, $4, $5)',
+                        [u.id, 'DAILY_RECAP', u.briefing_channel_id || 'SMART_ROUTED', text, 'SENT']
+                    ).catch(() => {});
+                    const channelsStr = smartRes.results.filter(r => r.success).map(r => r.channel).join(', ');
+                    console.log(`📊 Daily Recap berhasil dikirim ke user ${u.display_name || u.id} via [${channelsStr}]`);
+                }
+            } catch (userErr) {
+                console.error(`⚠️ Gagal kirim Daily Recap ke ${u.id}:`, userErr.message);
             }
         }
 
@@ -445,6 +469,8 @@ async function checkAndSendProactiveMessages(client = null) {
         }
     } catch (err) {
         console.error('⚠️ Error pada proactive scheduler:', err.message);
+    } finally {
+        isProactiveRunning = false;
     }
 }
 

@@ -160,23 +160,28 @@ async function checkAndRecordInboundMessage(channelType, externalMessageId, user
 }
 
 /**
- * Memperbarui status pemrosesan channel message
+ * Memperbarui status pemrosesan channel message tanpa menimpa content asli INBOUND
  */
-async function updateMessageStatus(channelType, externalMessageId, status, content = null) {
+async function updateMessageStatus(channelType, externalMessageId, status, content = null, options = {}) {
     try {
-        if (content) {
+        const ch = channelType.toUpperCase();
+        const extId = String(externalMessageId).trim();
+        const overwriteContent = Boolean(options.overwriteContent);
+        const userId = options.userId || null;
+
+        if (content && overwriteContent) {
             await db.query(
                 `UPDATE channel_messages 
-                 SET status = $1, content = $2, processed_at = NOW() 
+                 SET status = $1, content = $2, user_id = COALESCE($5, user_id), processed_at = NOW() 
                  WHERE channel_type = $3 AND external_message_id = $4;`,
-                [status, content, channelType.toUpperCase(), String(externalMessageId).trim()]
+                [status, content, ch, extId, userId]
             );
         } else {
             await db.query(
                 `UPDATE channel_messages 
-                 SET status = $1, processed_at = NOW() 
+                 SET status = $1, user_id = COALESCE($4, user_id), processed_at = NOW() 
                  WHERE channel_type = $2 AND external_message_id = $3;`,
-                [status, channelType.toUpperCase(), String(externalMessageId).trim()]
+                [status, ch, extId, userId]
             );
         }
     } catch (err) {

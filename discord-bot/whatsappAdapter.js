@@ -393,6 +393,26 @@ async function handleWebhookEvent(req, res, rawBody) {
                 const senderName = contact.profile?.name || fromNumber;
                 const cleanPhone = String(fromNumber).replace(/\D/g, '');
 
+                // 0. Stale Message Guard (Cegah balasan terlambat akibat retry/antrean lama Meta)
+                const msgTimestampSec = parseInt(msg.timestamp, 10);
+                if (!isNaN(msgTimestampSec) && msgTimestampSec > 0) {
+                    const ageSec = Math.floor(Date.now() / 1000) - msgTimestampSec;
+                    const maxAgeSec = parseInt(process.env.WA_MAX_MESSAGE_AGE_SEC, 10) || 300; // default 5 menit
+                    if (ageSec > maxAgeSec) {
+                        console.warn(`⏩ [WhatsApp Stale] Mengabaikan pesan lama ${messageId} dari ${fromNumber} (umur ${ageSec}s > ${maxAgeSec}s)`);
+                        await channelService.checkAndRecordInboundMessage(
+                            'WHATSAPP',
+                            messageId,
+                            null,
+                            msg,
+                            (msg.type || 'TEXT').toUpperCase(),
+                            msg.text?.body || `[STALE ${msg.type || 'MSG'}]`
+                        ).catch(() => {});
+                        await channelService.updateMessageStatus('WHATSAPP', messageId, 'STALE_SKIPPED');
+                        continue;
+                    }
+                }
+
                 // 1. Whitelist / Allowlist Check (Phase 7: Security Policy)
                 const rawAllowed = process.env.WA_ALLOWED_NUMBERS || process.env.ALLOWED_USER_IDS || '';
                 const allowedNumbers = rawAllowed.split(',').map((s) => s.trim().replace(/\D/g, '')).filter(Boolean);
@@ -636,6 +656,18 @@ async function handleWebhookEvent(req, res, rawBody) {
                     continue; // Skip processing / Do NOT forward to n8n AI!
                 }
 
+                // Simpan user_id yang sudah ter-resolve pada baris inbound channel_messages
+                if (internalUserId) {
+                    db.query(
+                        `UPDATE channel_messages SET user_id = $1 WHERE channel_type = 'WHATSAPP' AND external_message_id = $2 AND user_id IS NULL;`,
+                        [internalUserId, String(messageId).trim()]
+                    ).catch(() => {});
+                }
+
+                // Nama tampilan aman (hindari nama profil WA hanya tanda baca seperti ".")
+                const rawDisplayName = (resolved.user?.callsign || resolved.user?.displayName || senderName || fromNumber).trim();
+                const safeDisplayLabel = /^[.\-_]+$/.test(rawDisplayName) ? (resolved.user?.callsign || fromNumber) : rawDisplayName;
+
                 // Ambil memori aktif pengguna untuk konteks AI personal
                 const userMemories = await getRelevantMemories(internalUserId || fromNumber, 6).catch(() => []);
 
@@ -646,8 +678,9 @@ async function handleWebhookEvent(req, res, rawBody) {
                     const cSign = resolved.user?.callsign ? ` ("${resolved.user.callsign}")` : '';
                     await sendWhatsAppTextMessage(
                         fromNumber,
-                        `⭐ *[STATUS AKUN JARVIS AMBA]*\n• Nama: *${senderName}*${cSign}\n• Nomor: *${fromNumber}*\n• Role: *${uRole}*\n• Status: *ACTIVE*`
+                        `⭐ *[STATUS AKUN JARVIS AMBA]*\n• Nama: *${safeDisplayLabel}*${cSign}\n• Nomor: *${fromNumber}*\n• Role: *${uRole}*\n• Status: *ACTIVE*`
                     );
+                    await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     continue;
                 }
 
@@ -678,6 +711,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                     const schedules = await scheduleService.getUserSchedules(internalUserId || fromNumber, { limit: 10 });
                     const textList = scheduleService.formatSchedulesListText(schedules, `📅 DAFTAR JADWAL & AGENDA [${senderName}]`);
                     await sendWhatsAppTextMessage(fromNumber, textList);
+                    await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     continue;
                 }
 
@@ -693,7 +727,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                          LIMIT 15;`,
                         [internalUserId || fromNumber]
                     );
-                    let msg = `📋 *DAFTAR TUGAS & TO-DO [${senderName}]* (Total: ${resTasks.rowCount})\n\n`;
+                    let msg = `📋 *DAFTAR TUGAS & TO-DO [${safeDisplayLabel}]* (Total: ${resTasks.rowCount})\n\n`;
                     if (resTasks.rowCount === 0) {
                         msg += `✨ Belum ada tugas tertunda. Kamu bisa catat tugas baru kapan saja! ☕`;
                     } else {
@@ -716,6 +750,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                         });
                     }
                     await sendWhatsAppTextMessage(fromNumber, msg);
+                    await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     continue;
                 }
 
@@ -729,7 +764,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                          LIMIT 15;`,
                         [internalUserId || fromNumber]
                     );
-                    let msg = `⏰ *DAFTAR PENGINGAT & ALARM [${senderName}]* (Total: ${resReminders.rowCount})\n\n`;
+                    let msg = `⏰ *DAFTAR PENGINGAT & ALARM [${safeDisplayLabel}]* (Total: ${resReminders.rowCount})\n\n`;
                     if (resReminders.rowCount === 0) {
                         msg += `ℹ️ Belum ada alarm pengingat aktif yang terjadwal.`;
                     } else {
@@ -748,6 +783,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                         });
                     }
                     await sendWhatsAppTextMessage(fromNumber, msg);
+                    await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     continue;
                 }
 
@@ -797,6 +833,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                     }
 
                     await sendWhatsAppTextMessage(fromNumber, msg);
+                    await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     continue;
                 }
 
@@ -819,6 +856,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                         });
                     }
                     await sendWhatsAppTextMessage(fromNumber, msg);
+                    await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     continue;
                 }
 
@@ -1054,17 +1092,41 @@ ATURAN WAJIB MODE SUARA:
 3. HINDARI format visual rumit seperti markdown tebal-miring bertumpuk, tanda kutip berlebihan, simbol visual, tabel, atau rentetan emotikon yang aneh bila dibacakan oleh mesin suara.]`;
                 }
 
-                // Helper internal untuk memproses balasan via Direct Gemini AI (Phase 0-A)
+                // Helper internal untuk memproses balasan via Direct Gemini AI (Phase 0-A + Multi-Turn History)
                 const processDirectGeminiFlow = async () => {
                     try {
+                        const effectiveUid = internalUserId || fromNumber;
+                        const waChannelId = `wa_${cleanPhone}`;
+
+                        // Ambil riwayat percakapan 30 menit terakhir agar AI paham konteks multi-turn
+                        let recentHistory = [];
+                        try {
+                            const histRes = await db.query(
+                                `SELECT user_raw_input, agent_raw_output
+                                 FROM conversations
+                                 WHERE user_id = $1 AND channel_id = $2
+                                   AND created_at >= NOW() - INTERVAL '30 minutes'
+                                 ORDER BY id DESC
+                                 LIMIT 6;`,
+                                [effectiveUid, waChannelId]
+                            );
+                            recentHistory = histRes.rows.reverse().flatMap((row) => {
+                                const turns = [];
+                                if (row.user_raw_input) turns.push({ role: 'user', text: row.user_raw_input });
+                                if (row.agent_raw_output) turns.push({ role: 'model', text: row.agent_raw_output });
+                                return turns;
+                            });
+                        } catch (_) {}
+
                         const fallbackReply = await generateDirectGeminiReply({
                             userMessage: textContent,
-                            userId: internalUserId || fromNumber,
-                            channelId: `wa_${cleanPhone}`,
+                            userId: effectiveUid,
+                            channelId: waChannelId,
                             userName: userDisplayName,
                             callsign: callsign,
                             userRole: isOwner ? 'OWNER' : (resolved.user?.role || 'USER'),
                             memories: userMemories,
+                            history: recentHistory,
                             wantsVoice: wantsVoice,
                         });
 
@@ -1091,14 +1153,32 @@ ATURAN WAJIB MODE SUARA:
                         } else {
                             await sendWhatsAppTextMessage(fromNumber, fallbackReply);
                         }
-                        await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', fallbackReply);
+
+                        // Simpan pasangan input asli & output AI ke tabel conversations
+                        try {
+                            await db.query(
+                                `INSERT INTO conversations (user_id, channel_id, input_type, output_type, user_raw_input, agent_raw_output, metadata, created_at)
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW());`,
+                                [
+                                    effectiveUid,
+                                    waChannelId,
+                                    messageType,
+                                    wantsVoice ? 'AUDIO' : 'TEXT',
+                                    textContent,
+                                    fallbackReply,
+                                    JSON.stringify({ source: 'WHATSAPP', externalMessageId: messageId }),
+                                ]
+                            );
+                        } catch (_) {}
+
+                        await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                     } catch (geminiErr) {
                         console.error('❌ [WhatsApp] Direct Gemini AI juga gagal:', geminiErr.message);
                         await sendWhatsAppTextMessage(
                             fromNumber,
                             'Maaf, Amba sedang mengalami sedikit kendala sistem. Silakan coba lagi.'
                         );
-                        await channelService.updateMessageStatus('WHATSAPP', messageId, 'ERROR');
+                        await channelService.updateMessageStatus('WHATSAPP', messageId, 'ERROR', null, { userId: internalUserId });
                     }
                 };
 
@@ -1197,7 +1277,7 @@ ATURAN WAJIB MODE SUARA:
                                 await sendWhatsAppTextMessage(fromNumber, replyText);
                             }
 
-                            await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', replyText);
+                            await channelService.updateMessageStatus('WHATSAPP', messageId, 'COMPLETED', null, { userId: internalUserId });
                         }
                     } else {
                         console.warn(`⚠️ [WhatsApp] n8n merespon status ${n8nRes.status}, mengalihkan ke Direct Gemini AI...`);

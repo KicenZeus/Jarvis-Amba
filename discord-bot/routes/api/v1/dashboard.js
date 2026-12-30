@@ -32,7 +32,7 @@ router.get('/summary', authenticateJwt, async (req, res) => {
                 COUNT(*) FILTER (WHERE status NOT IN ('completed', 'cancelled')) AS pending_tasks,
                 COUNT(*) FILTER (WHERE status = 'completed') AS completed_tasks
             FROM tasks
-            WHERE user_id = $1;
+            WHERE user_id = $1 AND deleted_at IS NULL;
         `, [userId]);
 
         // 3. Ambil pengingat terdekat yang masih pending

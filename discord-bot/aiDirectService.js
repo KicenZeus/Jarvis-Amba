@@ -337,23 +337,35 @@ const TOOLS_DECLARATIONS = [
     },
     {
         name: 'complete_task',
-        description: 'Menandai tugas / to-do list sebagai selesai (completed). Gunakan saat pengguna memberitahu bahwa tugas tertentu sudah beres atau selesai.',
+        description: 'Menandai satu atau semua tugas / to-do list sebagai selesai (completed). Gunakan saat pengguna memberitahu bahwa tugas tertentu atau semua tugas sudah beres/selesai.',
         parameters: {
             type: 'OBJECT',
             properties: {
                 task_id: { type: 'INTEGER', description: 'ID tugas (jika diketahui pengguna)' },
+                task_ids: {
+                    type: 'ARRAY',
+                    items: { type: 'INTEGER' },
+                    description: 'Daftar beberapa ID tugas yang ingin ditandai selesai sekaligus',
+                },
                 query: { type: 'STRING', description: 'Kata kunci nama tugas yang telah diselesaikan' },
+                all: { type: 'BOOLEAN', description: 'Set true jika pengguna meminta menyelesaikan/menandai selesai SEMUA tugas aktif' },
             },
         },
     },
     {
         name: 'delete_task',
-        description: 'Menghapus to-do list / tugas dari database. Gunakan saat pengguna ingin membatalkan atau menghapus tugas.',
+        description: 'Menghapus satu atau semua to-do list / tugas dari database. Gunakan saat pengguna ingin membatalkan atau menghapus tugas (termasuk "hapus semua tugas").',
         parameters: {
             type: 'OBJECT',
             properties: {
                 task_id: { type: 'INTEGER', description: 'ID tugas jika diketahui' },
+                task_ids: {
+                    type: 'ARRAY',
+                    items: { type: 'INTEGER' },
+                    description: 'Daftar beberapa ID tugas yang ingin dihapus sekaligus',
+                },
                 query: { type: 'STRING', description: 'Kata kunci judul tugas yang ingin dihapus' },
+                all: { type: 'BOOLEAN', description: 'Set true jika pengguna meminta menghapus SEMUA tugas (misal: "hapus semua tugas", "hapus dua-duanya", "bersihkan todo")' },
             },
         },
     },
@@ -612,10 +624,11 @@ ATURAN PENGGUNAAN TOOLS (FUNGSI):
      Panggil tool \`create_task\`!
    - Jika pengguna bertanya daftar tugas:
      Panggil tool \`get_tasks\`!
-   - Jika pengguna menyelesaikan tugas:
-     Panggil tool \`complete_task\`!
-   - Jika pengguna menghapus tugas:
-     Panggil tool \`delete_task\`!
+   - Jika pengguna menyelesaikan satu atau semua tugas:
+     Panggil tool \`complete_task\`! (Gunakan \`all: true\` jika user bilang "semua" / "dua-duanya" / "beres semua", atau \`task_ids\` untuk beberapa ID).
+   - Jika pengguna menghapus satu atau semua tugas:
+     Panggil tool \`delete_task\`! (Gunakan \`all: true\` jika user bilang "hapus semua" / "hapus dua-duanya" / "kosongkan tugas", atau \`task_ids\` untuk beberapa ID).
+   - ATURAN WAJIB ANTI-HALUSINASI: DILARANG KERAS menyatakan tugas sudah selesai, terhapus, atau diperbarui jika kamu BELUM memanggil tool yang sesuai dan menerima \`success: true\`! Jika ragu konteks, lihat riwayat percakapan sebelumnya.
 
 5. MEMORI & FAKTA PENGGUNA (MEMORIES):
    - Jika pengguna meminta mengingat sesuatu ("ingat ya kalau gue suka...", "ukuran sepatu gw 42", "pacar gw namanya Salsa"):
@@ -647,17 +660,38 @@ Gaya Bahasa:
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${apiKey}`;
 
+    // Normalisasi riwayat percakapan multi-turn agar konteks konfirmasi (mis. "hapus semua" -> "iya") terjaga
+    const historyContents = [];
+    if (Array.isArray(history) && history.length > 0) {
+        for (const h of history) {
+            if (!h) continue;
+            const role = h.role === 'model' || h.role === 'assistant' ? 'model' : 'user';
+            const text = typeof h.text === 'string'
+                ? h.text
+                : (typeof h.content === 'string' ? h.content : '');
+            if (text && text.trim()) {
+                historyContents.push({
+                    role,
+                    parts: [{ text: text.trim().substring(0, 1200) }],
+                });
+            }
+        }
+    }
+
+    const baseContents = [
+        ...historyContents,
+        {
+            role: 'user',
+            parts: [{ text: userMessage }],
+        },
+    ];
+
     // STEP 1: Panggil Gemini dengan Tool Declarations
     const initialRequestBody = {
         system_instruction: {
             parts: [{ text: systemInstruction }],
         },
-        contents: [
-            {
-                role: 'user',
-                parts: [{ text: userMessage }],
-            },
-        ],
+        contents: baseContents,
         tools: [{ function_declarations: TOOLS_DECLARATIONS }],
         generationConfig: {
             temperature: 0.7,
@@ -1083,16 +1117,31 @@ Gaya Bahasa:
                 toolResponse = { success: true, count: list.length, tasks: list };
             } else if (fnName === 'complete_task') {
                 let compRes;
-                if (args.task_id) {
+                if (args.all === true) {
                     compRes = await db.query(
-                        `UPDATE tasks SET status = 'completed', completed_at = NOW(), updated_at = NOW() 
-                         WHERE id = $1 AND (user_id = $2 OR user_id = $3) 
+                        `UPDATE tasks SET status = 'completed', completed_at = NOW(), updated_at = NOW(), version = COALESCE(version, 1) + 1
+                         WHERE (user_id = $1 OR user_id = $2) AND deleted_at IS NULL AND status IN ('pending', 'in_progress')
+                         RETURNING id, title;`,
+                        [effectiveUserId, phoneTarget]
+                    );
+                } else if (Array.isArray(args.task_ids) && args.task_ids.length > 0) {
+                    const ids = args.task_ids.map(n => parseInt(n, 10)).filter(n => !isNaN(n));
+                    compRes = await db.query(
+                        `UPDATE tasks SET status = 'completed', completed_at = NOW(), updated_at = NOW(), version = COALESCE(version, 1) + 1
+                         WHERE id = ANY($1::int[]) AND (user_id = $2 OR user_id = $3) AND deleted_at IS NULL
+                         RETURNING id, title;`,
+                        [ids, effectiveUserId, phoneTarget]
+                    );
+                } else if (args.task_id) {
+                    compRes = await db.query(
+                        `UPDATE tasks SET status = 'completed', completed_at = NOW(), updated_at = NOW(), version = COALESCE(version, 1) + 1
+                         WHERE id = $1 AND (user_id = $2 OR user_id = $3) AND deleted_at IS NULL
                          RETURNING id, title;`,
                         [args.task_id, effectiveUserId, phoneTarget]
                     );
                 } else if (args.query) {
                     compRes = await db.query(
-                        `UPDATE tasks SET status = 'completed', completed_at = NOW(), updated_at = NOW() 
+                        `UPDATE tasks SET status = 'completed', completed_at = NOW(), updated_at = NOW(), version = COALESCE(version, 1) + 1
                          WHERE id IN (
                              SELECT id FROM tasks 
                              WHERE (user_id = $1 OR user_id = $2) AND deleted_at IS NULL AND status IN ('pending', 'in_progress') AND title ILIKE $3
@@ -1103,22 +1152,45 @@ Gaya Bahasa:
                     );
                 }
                 if (compRes && compRes.rowCount > 0) {
-                    toolResponse = { success: true, completed_id: compRes.rows[0].id, title: compRes.rows[0].title };
+                    const titles = compRes.rows.map(r => r.title);
+                    toolResponse = {
+                        success: true,
+                        completed_count: compRes.rowCount,
+                        completed_ids: compRes.rows.map(r => r.id),
+                        completed_id: compRes.rows[0].id,
+                        title: titles.join(', '),
+                        titles,
+                    };
                 } else {
                     toolResponse = { success: false, error: 'Tugas yang dimaksud tidak ditemukan atau sudah selesai.' };
                 }
             } else if (fnName === 'delete_task') {
                 let delRes;
-                if (args.task_id) {
+                if (args.all === true) {
                     delRes = await db.query(
-                        `UPDATE tasks SET deleted_at = NOW() 
-                         WHERE id = $1 AND (user_id = $2 OR user_id = $3) 
+                        `UPDATE tasks SET deleted_at = NOW(), status = 'cancelled', updated_at = NOW(), version = COALESCE(version, 1) + 1
+                         WHERE (user_id = $1 OR user_id = $2) AND deleted_at IS NULL AND status IN ('pending', 'in_progress')
+                         RETURNING id, title;`,
+                        [effectiveUserId, phoneTarget]
+                    );
+                } else if (Array.isArray(args.task_ids) && args.task_ids.length > 0) {
+                    const ids = args.task_ids.map(n => parseInt(n, 10)).filter(n => !isNaN(n));
+                    delRes = await db.query(
+                        `UPDATE tasks SET deleted_at = NOW(), status = 'cancelled', updated_at = NOW(), version = COALESCE(version, 1) + 1
+                         WHERE id = ANY($1::int[]) AND (user_id = $2 OR user_id = $3) AND deleted_at IS NULL
+                         RETURNING id, title;`,
+                        [ids, effectiveUserId, phoneTarget]
+                    );
+                } else if (args.task_id) {
+                    delRes = await db.query(
+                        `UPDATE tasks SET deleted_at = NOW(), status = 'cancelled', updated_at = NOW(), version = COALESCE(version, 1) + 1
+                         WHERE id = $1 AND (user_id = $2 OR user_id = $3) AND deleted_at IS NULL
                          RETURNING id, title;`,
                         [args.task_id, effectiveUserId, phoneTarget]
                     );
                 } else if (args.query) {
                     delRes = await db.query(
-                        `UPDATE tasks SET deleted_at = NOW() 
+                        `UPDATE tasks SET deleted_at = NOW(), status = 'cancelled', updated_at = NOW(), version = COALESCE(version, 1) + 1
                          WHERE id IN (
                              SELECT id FROM tasks 
                              WHERE (user_id = $1 OR user_id = $2) AND deleted_at IS NULL AND title ILIKE $3
@@ -1129,7 +1201,15 @@ Gaya Bahasa:
                     );
                 }
                 if (delRes && delRes.rowCount > 0) {
-                    toolResponse = { success: true, deleted_id: delRes.rows[0].id, title: delRes.rows[0].title };
+                    const titles = delRes.rows.map(r => r.title);
+                    toolResponse = {
+                        success: true,
+                        deleted_count: delRes.rowCount,
+                        deleted_ids: delRes.rows.map(r => r.id),
+                        deleted_id: delRes.rows[0].id,
+                        title: titles.join(', '),
+                        titles,
+                    };
                 } else {
                     toolResponse = { success: false, error: 'Tugas tidak ditemukan.' };
                 }
@@ -1249,10 +1329,7 @@ Gaya Bahasa:
                 parts: [{ text: systemInstruction }],
             },
             contents: [
-                {
-                    role: 'user',
-                    parts: [{ text: userMessage }],
-                },
+                ...baseContents,
                 {
                     role: 'model',
                     parts: [firstPart],
