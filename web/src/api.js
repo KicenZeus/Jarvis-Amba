@@ -146,6 +146,39 @@ export const api = {
     body: JSON.stringify({ operations }),
   }),
 
+  // Chatbot Multi-Room & Token Quota
+  getChatQuota: () => request('/conversations/quota'),
+  getChatRooms: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return request(`/conversations/rooms${qs ? `?${qs}` : ''}`);
+  },
+  createChatRoom: (data = {}) => request('/conversations/rooms', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+  updateChatRoom: (roomId, data) => request(`/conversations/rooms/${roomId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  }),
+  deleteChatRoom: (roomId) => request(`/conversations/rooms/${roomId}`, {
+    method: 'DELETE',
+  }),
+  getRoomMessages: (roomId, limit = 100) => request(`/conversations/rooms/${roomId}/messages?limit=${limit}`),
+  sendChatMessage: (payload) => request('/conversations/chat', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+
+  // Admin / Owner Quota Control
+  getAdminQuotas: () => request('/conversations/admin/quotas'),
+  updateUserQuota: (userId, data) => request(`/conversations/admin/quotas/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  }),
+  resetUserQuotaToday: (userId) => request(`/conversations/admin/quotas/${userId}/reset`, {
+    method: 'POST',
+  }),
+
   // System
   getSystemHealth: () => request('/system/health'),
   getSystemVersion: () => request('/system/version'),

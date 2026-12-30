@@ -1,5 +1,6 @@
 import React from 'react';
 import { 
+  MessageSquare,
   LayoutDashboard, 
   CheckSquare, 
   Calendar, 
@@ -10,11 +11,15 @@ import {
   Bot,
   Activity,
   Sparkles,
-  ShieldCheck
+  ShieldCheck,
+  Cpu
 } from 'lucide-react';
 
 export default function Navbar({ activeTab, setActiveTab, user, onSignOut, isRealtimeConnected }) {
+  const isPrivileged = ['OWNER', 'ADMIN'].includes(String(user?.role || '').toUpperCase());
+
   const navItems = [
+    { id: 'chat', label: 'Chat', icon: MessageSquare },
     { id: 'home', label: 'Home', icon: LayoutDashboard },
     { id: 'tasks', label: 'Tasks', icon: CheckSquare },
     { id: 'schedules', label: 'Schedules', icon: Calendar },
@@ -23,6 +28,7 @@ export default function Navbar({ activeTab, setActiveTab, user, onSignOut, isRea
     { id: 'approvals', label: 'Approval', icon: ShieldCheck },
     { id: 'personality', label: 'Persona', icon: Sparkles },
     { id: 'devices', label: 'Perangkat', icon: Smartphone },
+    ...(isPrivileged ? [{ id: 'quotas', label: 'Kuota AI', icon: Cpu }] : []),
   ];
 
   return (
@@ -46,7 +52,7 @@ export default function Navbar({ activeTab, setActiveTab, user, onSignOut, isRea
           </div>
 
           {/* Desktop Nav Tabs */}
-          <nav className="hidden md:flex items-center space-x-1">
+          <nav className="hidden md:flex items-center space-x-0.5 lg:space-x-1 overflow-x-auto max-w-3xl">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -54,13 +60,13 @@ export default function Navbar({ activeTab, setActiveTab, user, onSignOut, isRea
                 <button
                   key={item.id}
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs lg:text-sm font-medium whitespace-nowrap transition-colors ${
                     isActive
                       ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
+                  <Icon className="w-4 h-4 shrink-0" />
                   <span>{item.label}</span>
                 </button>
               );

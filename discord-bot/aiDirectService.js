@@ -470,7 +470,31 @@ const TOOLS_DECLARATIONS = [
     },
 ];
 
-async function generateDirectGeminiReply({
+function extractUsageMetadata(apiData, fallbackInputText = '', fallbackOutputText = '') {
+    const meta = apiData?.usageMetadata || {};
+    const promptTokens = Number.isFinite(meta.promptTokenCount)
+        ? meta.promptTokenCount
+        : Math.max(1, Math.ceil(String(fallbackInputText || '').length / 4));
+    const completionTokens = Number.isFinite(meta.candidatesTokenCount)
+        ? meta.candidatesTokenCount
+        : Math.max(1, Math.ceil(String(fallbackOutputText || '').length / 4));
+    const totalTokens = Number.isFinite(meta.totalTokenCount)
+        ? meta.totalTokenCount
+        : (promptTokens + completionTokens);
+    return { promptTokens, completionTokens, totalTokens };
+}
+
+function resolveMaxOutputTokens(depth = 'NORMAL') {
+    const d = String(depth || 'NORMAL').toUpperCase();
+    if (d === 'SHORT' || d === 'RINGKAS') return 450;
+    if (d === 'DETAILED' || d === 'DETAIL') return 2048;
+    return 1024;
+}
+
+/**
+ * Menghasilkan balasan Direct Gemini AI beserta metadata token & tool execution
+ */
+async function generateDirectGeminiReplyWithMeta({
     userMessage,
     userId = null,
     channelId = null,
@@ -482,6 +506,8 @@ async function generateDirectGeminiReply({
     history = [],
     wantsVoice = false,
     personality = null,
+    responseDepth = 'NORMAL',
+    enableTools = true,
 }) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -686,16 +712,18 @@ Gaya Bahasa:
         },
     ];
 
-    // STEP 1: Panggil Gemini dengan Tool Declarations
+    const maxOutputTokens = resolveMaxOutputTokens(responseDepth);
+
+    // STEP 1: Panggil Gemini dengan Tool Declarations (jika enableTools aktif)
     const initialRequestBody = {
         system_instruction: {
             parts: [{ text: systemInstruction }],
         },
         contents: baseContents,
-        tools: [{ function_declarations: TOOLS_DECLARATIONS }],
+        ...(enableTools ? { tools: [{ function_declarations: TOOLS_DECLARATIONS }] } : {}),
         generationConfig: {
             temperature: 0.7,
-            maxOutputTokens: 1024,
+            maxOutputTokens,
         },
     };
 
@@ -723,6 +751,8 @@ Gaya Bahasa:
     const data1 = await res1.json();
     const candidate = data1.candidates?.[0];
     const firstPart = candidate?.content?.parts?.[0];
+    const usage1 = extractUsageMetadata(data1, systemInstruction + userMessage, firstPart?.text || JSON.stringify(firstPart?.functionCall || {}));
+    const modelName = 'gemini-flash-lite-latest';
 
     // Jika Gemini memilih memanggil fungsi/tool
     if (firstPart && firstPart.functionCall) {
@@ -1349,7 +1379,7 @@ Gaya Bahasa:
             tools: [{ function_declarations: TOOLS_DECLARATIONS }],
             generationConfig: {
                 temperature: 0.7,
-                maxOutputTokens: 1024,
+                maxOutputTokens,
             },
         };
 
@@ -1369,21 +1399,42 @@ Gaya Bahasa:
             break;
         }
 
+        let usage2 = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
         if (res2.ok) {
             const data2 = await res2.json();
             const finalReply = data2.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-            if (finalReply) return finalReply;
+            usage2 = extractUsageMetadata(data2, JSON.stringify(toolResponse), finalReply || '');
+            if (finalReply) {
+                return {
+                    reply: finalReply,
+                    usage: {
+                        promptTokens: usage1.promptTokens + usage2.promptTokens,
+                        completionTokens: usage1.completionTokens + usage2.completionTokens,
+                        totalTokens: usage1.totalTokens + usage2.totalTokens,
+                    },
+                    model: modelName,
+                    toolName: fnName,
+                    toolSuccess: Boolean(toolResponse?.success),
+                    toolData: toolResponse,
+                };
+            }
         }
 
+        const totalUsage = {
+            promptTokens: usage1.promptTokens + usage2.promptTokens,
+            completionTokens: usage1.completionTokens + usage2.completionTokens,
+            totalTokens: usage1.totalTokens + usage2.totalTokens,
+        };
+
+        let fallbackReply = '';
         // Fallback jika step 2 gagal / timeout: berikan balasan langsung berdasarkan hasil tool
         if (toolResponse.success) {
             if (fnName === 'record_transaction') {
                 const icon = toolResponse.kind === 'expense' ? '💸' : '💰';
                 const label = toolResponse.kind === 'expense' ? 'Pengeluaran' : 'Pemasukan';
                 const via = toolResponse.payment_method ? ` via *${toolResponse.payment_method}*` : '';
-                return `${icon} Siap ${preferredGreeting}! Catatan ${label} sebesar *${toolResponse.formatted_amount}* untuk *"${toolResponse.description}"*${via} sudah berhasil dicatat ke database.`;
-            }
-            if (fnName === 'get_finances') {
+                fallbackReply = `${icon} Siap ${preferredGreeting}! Catatan ${label} sebesar *${toolResponse.formatted_amount}* untuk *"${toolResponse.description}"*${via} sudah berhasil dicatat ke database.`;
+            } else if (fnName === 'get_finances') {
                 const catInfo = toolResponse.category ? ` (${toolResponse.category.toUpperCase()})` : '';
                 let msg = `💰 *REKAP KEUANGAN [${toolResponse.period.toUpperCase()}${catInfo}]*\n`;
                 msg += `• Total Pengeluaran : *${toolResponse.formatted_expense}*\n`;
@@ -1400,94 +1451,111 @@ Gaya Bahasa:
                         msg += `${i + 1}. ${ic} *${t.formatted_amount}* — ${t.description} (\`${t.category}\`${via})\n`;
                     });
                 }
-                return msg;
-            }
-            if (fnName === 'delete_transaction') {
-                return `🗑️ Transaksi *"${toolResponse.description}"* (${toolResponse.amount}) berhasil dihapus dari catatan keuangan, ${preferredGreeting}!`;
-            }
-            if (fnName === 'create_reminder') {
-                return `⏰ Siap ${preferredGreeting}! Pengingat untuk *"${toolResponse.title}"* sudah Amba pasang pada *${toolResponse.remind_at_wib}*. Nanti tepat pada jamnya Amba chat ya! 🫡`;
-            }
-            if (fnName === 'get_reminders') {
+                fallbackReply = msg;
+            } else if (fnName === 'delete_transaction') {
+                fallbackReply = `🗑️ Transaksi *"${toolResponse.description}"* (${toolResponse.amount}) berhasil dihapus dari catatan keuangan, ${preferredGreeting}!`;
+            } else if (fnName === 'create_reminder') {
+                fallbackReply = `⏰ Siap ${preferredGreeting}! Pengingat untuk *"${toolResponse.title}"* sudah Amba pasang pada *${toolResponse.remind_at_wib}*. Nanti tepat pada jamnya Amba chat ya! 🫡`;
+            } else if (fnName === 'get_reminders') {
                 if (!toolResponse.reminders || toolResponse.reminders.length === 0) {
-                    return `ℹ️ Belum ada pengingat aktif yang terjadwal untukmu saat ini, ${preferredGreeting}.`;
+                    fallbackReply = `ℹ️ Belum ada pengingat aktif yang terjadwal untukmu saat ini, ${preferredGreeting}.`;
+                } else {
+                    const items = toolResponse.reminders.map((r, i) => `${i + 1}. \`${r.remind_at_wib}\` — *${r.title}*`).join('\n');
+                    fallbackReply = `⏰ *Daftar Pengingat Aktif [${preferredGreeting}]:*\n\n${items}`;
                 }
-                const items = toolResponse.reminders.map((r, i) => `${i + 1}. \`${r.remind_at_wib}\` — *${r.title}*`).join('\n');
-                return `⏰ *Daftar Pengingat Aktif [${preferredGreeting}]:*\n\n${items}`;
-            }
-            if (fnName === 'delete_reminder') {
-                return `🗑️ Pengingat *"${toolResponse.title}"* berhasil Amba batalkan, ${preferredGreeting}!`;
-            }
-            if (fnName === 'create_schedule') {
-                return `📅 Siap ${preferredGreeting}! Jadwal *"${toolResponse.title}"* sudah Amba catat untuk *${toolResponse.start_time_wib}*${toolResponse.location ? ` di ${toolResponse.location}` : ''}.`;
-            }
-            if (fnName === 'get_schedules') {
+            } else if (fnName === 'delete_reminder') {
+                fallbackReply = `🗑️ Pengingat *"${toolResponse.title}"* berhasil Amba batalkan, ${preferredGreeting}!`;
+            } else if (fnName === 'create_schedule') {
+                fallbackReply = `📅 Siap ${preferredGreeting}! Jadwal *"${toolResponse.title}"* sudah Amba catat untuk *${toolResponse.start_time_wib}*${toolResponse.location ? ` di ${toolResponse.location}` : ''}.`;
+            } else if (fnName === 'get_schedules') {
                 if (!toolResponse.schedules || toolResponse.schedules.length === 0) {
-                    return `ℹ️ Belum ada agenda atau jadwal terdekat untukmu, ${preferredGreeting}.`;
+                    fallbackReply = `ℹ️ Belum ada agenda atau jadwal terdekat untukmu, ${preferredGreeting}.`;
+                } else {
+                    const items = toolResponse.schedules.map((s, i) => `${i + 1}. \`${s.start_time_wib}\` — *${s.title}*${s.location ? ` (@ ${s.location})` : ''}`).join('\n');
+                    fallbackReply = `📅 *Daftar Jadwal & Agenda [${preferredGreeting}]:*\n\n${items}`;
                 }
-                const items = toolResponse.schedules.map((s, i) => `${i + 1}. \`${s.start_time_wib}\` — *${s.title}*${s.location ? ` (@ ${s.location})` : ''}`).join('\n');
-                return `📅 *Daftar Jadwal & Agenda [${preferredGreeting}]:*\n\n${items}`;
-            }
-            if (fnName === 'cancel_schedule') {
-                return `🗑️ Jadwal agenda *"${toolResponse.title}"* berhasil dibatalkan, ${preferredGreeting}!`;
-            }
-            if (fnName === 'create_task') {
-                return `📋 Siap ${preferredGreeting}! Tugas *"${toolResponse.title}"* sudah Amba masukkan ke to-do list kamu. Semangat! 💪`;
-            }
-            if (fnName === 'get_tasks') {
+            } else if (fnName === 'cancel_schedule') {
+                fallbackReply = `🗑️ Jadwal agenda *"${toolResponse.title}"* berhasil dibatalkan, ${preferredGreeting}!`;
+            } else if (fnName === 'create_task') {
+                fallbackReply = `📋 Siap ${preferredGreeting}! Tugas *"${toolResponse.title}"* sudah Amba masukkan ke to-do list kamu. Semangat! 💪`;
+            } else if (fnName === 'get_tasks') {
                 if (!toolResponse.tasks || toolResponse.tasks.length === 0) {
-                    return `✨ Tidak ada tugas tertunda saat ini, ${preferredGreeting}! Santai sejenak ya ☕`;
+                    fallbackReply = `✨ Tidak ada tugas tertunda saat ini, ${preferredGreeting}! Santai sejenak ya ☕`;
+                } else {
+                    const items = toolResponse.tasks.map((t, i) => `${i + 1}. *${t.title}*${t.due_at_wib ? ` (Tenggat: \`${t.due_at_wib}\`)` : ''}`).join('\n');
+                    fallbackReply = `📋 *Daftar Tugas & To-Do [${preferredGreeting}]:*\n\n${items}`;
                 }
-                const items = toolResponse.tasks.map((t, i) => `${i + 1}. *${t.title}*${t.due_at_wib ? ` (Tenggat: \`${t.due_at_wib}\`)` : ''}`).join('\n');
-                return `📋 *Daftar Tugas & To-Do [${preferredGreeting}]:*\n\n${items}`;
-            }
-            if (fnName === 'complete_task') {
-                return `✅ Mantap ${preferredGreeting}! Tugas *"${toolResponse.title}"* sudah ditandai selesai. Kerja bagus! 🎉`;
-            }
-            if (fnName === 'delete_task') {
-                return `🗑️ Tugas *"${toolResponse.title}"* berhasil dihapus dari to-do list, ${preferredGreeting}!`;
-            }
-            if (fnName === 'save_memory') {
-                return `🧠 Siap ${preferredGreeting}! Amba sudah mencatat informasi baru tentangmu di ingatan permanen: *${toolResponse.key}* = *"${toolResponse.value}"*.`;
-            }
-            if (fnName === 'get_memories') {
+            } else if (fnName === 'complete_task') {
+                fallbackReply = `✅ Mantap ${preferredGreeting}! Tugas *"${toolResponse.title}"* sudah ditandai selesai. Kerja bagus! 🎉`;
+            } else if (fnName === 'delete_task') {
+                fallbackReply = `🗑️ Tugas *"${toolResponse.title}"* berhasil dihapus dari to-do list, ${preferredGreeting}!`;
+            } else if (fnName === 'save_memory') {
+                fallbackReply = `🧠 Siap ${preferredGreeting}! Amba sudah mencatat informasi baru tentangmu di ingatan permanen: *${toolResponse.key}* = *"${toolResponse.value}"*.`;
+            } else if (fnName === 'get_memories') {
                 if (!toolResponse.memories || toolResponse.memories.length === 0) {
-                    return `ℹ️ Belum ada ingatan khusus yang tersimpan tentangmu, ${preferredGreeting}. Kamu bisa kasih tahu hal baru kapan saja!`;
+                    fallbackReply = `ℹ️ Belum ada ingatan khusus yang tersimpan tentangmu, ${preferredGreeting}. Kamu bisa kasih tahu hal baru kapan saja!`;
+                } else {
+                    const items = toolResponse.memories.map((m, i) => `${i + 1}. • *${m.key}*: ${m.value}`).join('\n');
+                    fallbackReply = `🧠 *Hal-Hal yang Amba Ingat Tentang [${preferredGreeting}]:*\n\n${items}`;
                 }
-                const items = toolResponse.memories.map((m, i) => `${i + 1}. • *${m.key}*: ${m.value}`).join('\n');
-                return `🧠 *Hal-Hal yang Amba Ingat Tentang [${preferredGreeting}]:*\n\n${items}`;
-            }
-            if (fnName === 'forget_memory') {
-                return `🗑️ Sudah Amba lupakan memori tentang *${toolResponse.forgotten_key}*, ${preferredGreeting}!`;
-            }
-            if (fnName === 'set_user_callsign') {
-                return `🫡 Siap! Mulai sekarang Amba akan memanggilmu dengan sebutan *"${toolResponse.callsign}"*. Ada yang bisa dibantu, ${toolResponse.callsign}?`;
-            }
-            if (fnName === 'record_note') {
-                return `📝 Siap ${preferredGreeting}! Catatan *"${toolResponse.title}"* sudah berhasil Amba simpan ke database.`;
-            }
-            if (fnName === 'get_notes') {
+            } else if (fnName === 'forget_memory') {
+                fallbackReply = `🗑️ Sudah Amba lupakan memori tentang *${toolResponse.forgotten_key}*, ${preferredGreeting}!`;
+            } else if (fnName === 'set_user_callsign') {
+                fallbackReply = `🫡 Siap! Mulai sekarang Amba akan memanggilmu dengan sebutan *"${toolResponse.callsign}"*. Ada yang bisa dibantu, ${toolResponse.callsign}?`;
+            } else if (fnName === 'record_note') {
+                fallbackReply = `📝 Siap ${preferredGreeting}! Catatan *"${toolResponse.title}"* sudah berhasil Amba simpan ke database.`;
+            } else if (fnName === 'get_notes') {
                 if (!toolResponse.notes || toolResponse.notes.length === 0) {
-                    return `ℹ️ Belum ada catatan yang tersimpan, ${preferredGreeting}.`;
+                    fallbackReply = `ℹ️ Belum ada catatan yang tersimpan, ${preferredGreeting}.`;
+                } else {
+                    const items = toolResponse.notes.map((n, i) => `${i + 1}. *${n.title}*\n   ${n.content.substring(0, 100)}${n.content.length > 100 ? '...' : ''}`).join('\n\n');
+                    fallbackReply = `📝 *Daftar Catatan Pribadi [${preferredGreeting}]:*\n\n${items}`;
                 }
-                const items = toolResponse.notes.map((n, i) => `${i + 1}. *${n.title}*\n   ${n.content.substring(0, 100)}${n.content.length > 100 ? '...' : ''}`).join('\n\n');
-                return `📝 *Daftar Catatan Pribadi [${preferredGreeting}]:*\n\n${items}`;
-            }
-            if (fnName === 'delete_note') {
-                return `🗑️ Catatan *"${toolResponse.title}"* berhasil dihapus, ${preferredGreeting}!`;
+            } else if (fnName === 'delete_note') {
+                fallbackReply = `🗑️ Catatan *"${toolResponse.title}"* berhasil dihapus, ${preferredGreeting}!`;
+            } else {
+                fallbackReply = `✅ Siap ${preferredGreeting}, aksi berhasil diproses.`;
             }
         } else {
-            return `Aduh ${preferredGreeting}, Amba mengalami sedikit kendala: ${toolResponse.error || 'Gagal memproses data'}. Boleh coba lagi ya!`;
+            fallbackReply = `Aduh ${preferredGreeting}, Amba mengalami sedikit kendala: ${toolResponse.error || 'Gagal memproses data'}. Boleh coba lagi ya!`;
         }
+
+        return {
+            reply: fallbackReply,
+            usage: totalUsage,
+            model: modelName,
+            toolName: fnName,
+            toolSuccess: Boolean(toolResponse?.success),
+            toolData: toolResponse,
+        };
     }
 
-    // Jika tidak ada tool call, kembalikan teks balasan langsung
+    // Jika tidak ada tool call, kembalikan teks balasan langsung + metadata
     const reply = firstPart?.text?.trim();
     if (!reply) {
         throw new Error('Gemini API merespons dengan konten kosong.');
     }
 
-    return reply;
+    return {
+        reply,
+        usage: usage1,
+        model: modelName,
+        toolName: null,
+        toolSuccess: null,
+        toolData: null,
+    };
 }
 
-module.exports = { generateDirectGeminiReply, TOOLS_DECLARATIONS };
+/**
+ * Wrapper backward-compatible yang mengembalikan string balasan saja (untuk Discord/WA)
+ */
+async function generateDirectGeminiReply(options) {
+    const result = await generateDirectGeminiReplyWithMeta(options);
+    return result.reply;
+}
+
+module.exports = {
+    generateDirectGeminiReply,
+    generateDirectGeminiReplyWithMeta,
+    TOOLS_DECLARATIONS,
+};

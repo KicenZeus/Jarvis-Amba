@@ -3,6 +3,7 @@ import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { api, setApiAuthToken, getApiAuthToken } from './api';
 import Navbar from './components/Navbar';
 import AuthModal from './components/AuthModal';
+import ChatTab from './components/ChatTab';
 import HomeTab from './components/HomeTab';
 import TasksTab from './components/TasksTab';
 import SchedulesTab from './components/SchedulesTab';
@@ -11,11 +12,12 @@ import FinanceTab from './components/FinanceTab';
 import ApprovalsTab from './components/ApprovalsTab';
 import DevicesTab from './components/DevicesTab';
 import PersonalityTab from './components/PersonalityTab';
+import QuotaAdminTab from './components/QuotaAdminTab';
 
 export default function App() {
   const [token, setToken] = useState(getApiAuthToken());
   const [user, setUser] = useState(null);
-  const [activeTab, setActiveTab] = useState('home');
+  const [activeTab, setActiveTab] = useState('chat');
   const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -179,66 +181,83 @@ export default function App() {
         isRealtimeConnected={isRealtimeConnected}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {loading ? (
-          <div className="flex items-center justify-center py-24 text-slate-500 text-sm">
-            <span className="animate-pulse">Menghubungkan ke Jarvis Gateway...</span>
-          </div>
-        ) : (
-          <>
-            {activeTab === 'home' && (
-              <HomeTab
-                summary={summary}
-                onNavigate={setActiveTab}
-                onRefresh={refreshAllData}
-              />
-            )}
-            {activeTab === 'tasks' && (
-              <TasksTab
-                tasks={tasks}
-                onRefresh={refreshAllData}
-              />
-            )}
-            {activeTab === 'schedules' && (
-              <SchedulesTab
-                schedules={schedules}
-                onRefresh={refreshAllData}
-              />
-            )}
-            {activeTab === 'reminders' && (
-              <RemindersTab
-                reminders={reminders}
-                onRefresh={refreshAllData}
-              />
-            )}
-            {activeTab === 'finance' && (
-              <FinanceTab
-                transactions={transactions}
-                onRefresh={refreshAllData}
-              />
-            )}
-            {activeTab === 'approvals' && (
-              <ApprovalsTab
-                user={user}
-              />
-            )}
-            {activeTab === 'personality' && (
-              <PersonalityTab
-                user={user}
-              />
-            )}
-            {activeTab === 'devices' && (
-              <DevicesTab
-                onRefresh={refreshAllData}
-              />
-            )}
-          </>
-        )}
-      </main>
+      {activeTab === 'chat' && !loading ? (
+        <main className="flex-1 flex flex-col min-h-0">
+          <ChatTab
+            user={user}
+            onDataMutated={refreshAllData}
+            onNavigate={setActiveTab}
+          />
+        </main>
+      ) : (
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          {loading ? (
+            <div className="flex items-center justify-center py-24 text-slate-500 text-sm">
+              <span className="animate-pulse">Menghubungkan ke Jarvis Gateway...</span>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'home' && (
+                <HomeTab
+                  summary={summary}
+                  onNavigate={setActiveTab}
+                  onRefresh={refreshAllData}
+                />
+              )}
+              {activeTab === 'tasks' && (
+                <TasksTab
+                  tasks={tasks}
+                  onRefresh={refreshAllData}
+                />
+              )}
+              {activeTab === 'schedules' && (
+                <SchedulesTab
+                  schedules={schedules}
+                  onRefresh={refreshAllData}
+                />
+              )}
+              {activeTab === 'reminders' && (
+                <RemindersTab
+                  reminders={reminders}
+                  onRefresh={refreshAllData}
+                />
+              )}
+              {activeTab === 'finance' && (
+                <FinanceTab
+                  transactions={transactions}
+                  onRefresh={refreshAllData}
+                />
+              )}
+              {activeTab === 'approvals' && (
+                <ApprovalsTab
+                  user={user}
+                />
+              )}
+              {activeTab === 'personality' && (
+                <PersonalityTab
+                  user={user}
+                />
+              )}
+              {activeTab === 'devices' && (
+                <DevicesTab
+                  onRefresh={refreshAllData}
+                />
+              )}
+              {activeTab === 'quotas' && (
+                <QuotaAdminTab
+                  user={user}
+                />
+              )}
+            </>
+          )}
+        </main>
+      )}
 
-      <footer className="py-4 border-t border-slate-900 text-center text-xs text-slate-600">
-        JARVIS Autonomous System V3.1 • Express 5 & Railway Cloud Native
-      </footer>
+      {activeTab !== 'chat' && (
+        <footer className="py-4 border-t border-slate-900 text-center text-xs text-slate-600">
+          JARVIS Autonomous System V3.1 • Express 5 & Railway Cloud Native
+        </footer>
+      )}
     </div>
   );
 }
