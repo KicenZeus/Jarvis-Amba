@@ -21,6 +21,10 @@ function setDiscordClient(client) {
     globalDiscordClient = client;
 }
 
+function getDiscordClient() {
+    return globalDiscordClient;
+}
+
 /**
  * Memeriksa apakah user memiliki hak akses OWNER utama
  * @param {string} userId - ID internal, snowflake discord, atau nomor phone
@@ -627,6 +631,7 @@ module.exports = {
     broadcastMessage,
     isAuthorizedOwner,
     setDiscordClient,
+    getDiscordClient,
     parseScheduleTime,
     formatWIBDateTime,
     parseBroadcastInput,

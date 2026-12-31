@@ -1,13 +1,13 @@
 const express = require('express');
 const router = express.Router();
-const crypto = require('crypto');
 const { authenticateJwt } = require('../../../middleware/authMiddleware');
 const { authLimiter } = require('../../../middleware/rateLimiter');
+const linkingService = require('../../../linkingService');
 const db = require('../../../db');
 
 /**
  * GET /api/v1/auth/me
- * Mengambil profil user yang sedang login via JWT
+ * Mengambil profil user yang sedang login via JWT (termasuk daftar channel tertaut)
  */
 router.get('/me', authLimiter, authenticateJwt, async (req, res) => {
     try {
@@ -18,6 +18,8 @@ router.get('/me', authLimiter, authenticateJwt, async (req, res) => {
             [req.user.id]
         );
 
+        const linkedChannels = await linkingService.getLinkedChannelsForUser(req.user.id).catch(() => []);
+
         if (userRes.rows.length === 0) {
             return res.apiSuccess({
                 user: {
@@ -26,7 +28,9 @@ router.get('/me', authLimiter, authenticateJwt, async (req, res) => {
                     email: req.user.email,
                     role: req.user.role,
                     display_name: req.user.displayName,
+                    displayName: req.user.displayName,
                 },
+                linkedChannels,
                 isRegisteredInDb: false,
             });
         }
@@ -43,6 +47,7 @@ router.get('/me', authLimiter, authenticateJwt, async (req, res) => {
                 callsign: user.callsign,
                 createdAt: user.created_at,
             },
+            linkedChannels,
             isRegisteredInDb: true,
         });
     } catch (err) {
@@ -52,8 +57,43 @@ router.get('/me', authLimiter, authenticateJwt, async (req, res) => {
 });
 
 /**
+ * GET /api/v1/auth/linked-channels
+ * Daftar saluran Discord & WhatsApp yang sudah tertaut ke akun kanonik user
+ */
+router.get('/linked-channels', authenticateJwt, async (req, res) => {
+    try {
+        const channels = await linkingService.getLinkedChannelsForUser(req.user.id);
+        return res.apiSuccess({ channels, canonicalUserId: req.user.id, role: req.user.role });
+    } catch (err) {
+        return res.apiError('INTERNAL_ERROR', err.message, [], 500);
+    }
+});
+
+/**
+ * POST /api/v1/auth/link-code
+ * Generate kode OTP 6-digit INBOUND (!link <kode>) untuk WhatsApp atau Discord
+ */
+router.post('/link-code', authLimiter, authenticateJwt, async (req, res) => {
+    try {
+        const authUserId = req.user.auth_user_id;
+        if (!authUserId) {
+            return res.apiError('BAD_REQUEST', 'User belum memiliki auth_user_id Supabase', [], 400);
+        }
+        const channelType = String(req.body?.channel_type || 'WHATSAPP').toUpperCase();
+        if (!['WHATSAPP', 'DISCORD'].includes(channelType)) {
+            return res.apiError('VALIDATION_ERROR', 'channel_type harus WHATSAPP atau DISCORD', ['channel_type'], 400);
+        }
+        const result = await linkingService.createInboundLinkCode(authUserId, channelType);
+        return res.apiSuccess(result, {}, 201);
+    } catch (err) {
+        console.error('❌ [LinkCode API] Gagal generate kode OTP:', err.message);
+        return res.apiError('INTERNAL_ERROR', 'Gagal membuat kode penautan akun', [], 500);
+    }
+});
+
+/**
  * POST /api/v1/auth/link-code/whatsapp
- * Generate kode OTP 6-digit untuk penautan WhatsApp inbound (PRD V3 Sec 16.3)
+ * Backward-compatibility endpoint untuk kode OTP inbound WhatsApp
  */
 router.post('/link-code/whatsapp', authLimiter, authenticateJwt, async (req, res) => {
     try {
@@ -61,30 +101,60 @@ router.post('/link-code/whatsapp', authLimiter, authenticateJwt, async (req, res
         if (!authUserId) {
             return res.apiError('BAD_REQUEST', 'User belum memiliki auth_user_id Supabase', [], 400);
         }
-
-        // Generate 6-digit numeric OTP
-        const code = Math.floor(100000 + Math.random() * 900000).toString();
-        const codeHash = crypto.createHash('sha256').update(code).digest('hex');
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 menit
-
-        // Bersihkan kode lama milik user ini
-        await db.query('DELETE FROM account_link_codes WHERE auth_user_id = $1;', [authUserId]);
-
-        // Simpan kode baru
-        await db.query(
-            `INSERT INTO account_link_codes (auth_user_id, code_hash, expires_at, created_at)
-             VALUES ($1, $2, $3, NOW());`,
-            [authUserId, codeHash, expiresAt]
-        );
-
-        return res.apiSuccess({
-            code,
-            expiresAt: expiresAt.toISOString(),
-            instruction: `Kirim pesan '!link ${code}' ke nomor WhatsApp bot Jarvis`,
-        }, {}, 201);
+        const result = await linkingService.createInboundLinkCode(authUserId, 'WHATSAPP');
+        return res.apiSuccess(result, {}, 201);
     } catch (err) {
         console.error('❌ [LinkCode API] Gagal generate kode OTP:', err.message);
         return res.apiError('INTERNAL_ERROR', 'Gagal membuat kode penautan WhatsApp', [], 500);
+    }
+});
+
+/**
+ * POST /api/v1/auth/link/request
+ * Jalur OUTBOUND Step 1: User memasukkan Discord ID / Nomor WA di Web -> Bot kirim OTP ke DM/WA pemiliknya
+ */
+router.post('/link/request', authLimiter, authenticateJwt, async (req, res) => {
+    try {
+        const authUserId = req.user.auth_user_id;
+        if (!authUserId) {
+            return res.apiError('BAD_REQUEST', 'User belum memiliki auth_user_id Supabase', [], 400);
+        }
+        const { channel_type, external_id } = req.body || {};
+        if (!channel_type || !external_id) {
+            return res.apiError('VALIDATION_ERROR', 'channel_type dan external_id wajib diisi', ['channel_type', 'external_id'], 400);
+        }
+
+        const result = await linkingService.requestOutboundLinkOtp(authUserId, channel_type, external_id);
+        return res.apiSuccess(result, {}, 201);
+    } catch (err) {
+        return res.apiError(err.code || 'INTERNAL_ERROR', err.message, [], err.statusCode || 500);
+    }
+});
+
+/**
+ * POST /api/v1/auth/link/verify
+ * Jalur OUTBOUND Step 2: Verifikasi OTP 6-digit untuk membuktikan kepemilikan akun & menautkannya
+ */
+router.post('/link/verify', authLimiter, authenticateJwt, async (req, res) => {
+    try {
+        const authUserId = req.user.auth_user_id;
+        if (!authUserId) {
+            return res.apiError('BAD_REQUEST', 'User belum memiliki auth_user_id Supabase', [], 400);
+        }
+        const { code } = req.body || {};
+        if (!code) {
+            return res.apiError('VALIDATION_ERROR', 'Kode OTP wajib diisi', ['code'], 400);
+        }
+
+        const linked = await linkingService.verifyOutboundLinkOtp(authUserId, code);
+        const channels = await linkingService.getLinkedChannelsForUser(linked.canonicalUserId).catch(() => []);
+        return res.apiSuccess({
+            linked,
+            channels,
+            message: `Akun ${linked.channelType} (${linked.externalUserId}) berhasil diverifikasi dan ditautkan! Role Anda: ${linked.role}.`,
+        });
+    } catch (err) {
+        return res.apiError(err.code || 'INTERNAL_ERROR', err.message, [], err.statusCode || 500);
     }
 });
 

@@ -521,74 +521,37 @@ async function handleWebhookEvent(req, res, rawBody) {
                     if (!/^\d{6}$/.test(linkCode)) {
                         await sendWhatsAppTextMessage(
                             fromNumber,
-                            `⚠️ Format perintah penautan salah.\nGunakan: *!link <kode_6_digit>*\nContoh: *!link 123456*\n\nKode dapat diperoleh dari menu Profil di Web Dashboard / Mobile App Jarvis.`
+                            `⚠️ Format perintah penautan salah.\nGunakan: *!link <kode_6_digit>*\nContoh: *!link 123456*\n\nKode dapat diperoleh dari menu *Pengaturan → Penautan Akun* di Web Dashboard Jarvis.`
                         );
                         continue;
                     }
 
                     try {
-                        const codeHash = crypto.createHash('sha256').update(linkCode).digest('hex');
-                        const codeRes = await db.query(
-                            `SELECT id, auth_user_id, attempts, max_attempts, expires_at 
-                             FROM account_link_codes 
-                             WHERE code_hash = $1 AND expires_at > NOW() 
-                             LIMIT 1;`,
-                            [codeHash]
-                        );
+                        const { verifyInboundLinkCode } = require('./linkingService');
+                        const result = await verifyInboundLinkCode(linkCode, 'WHATSAPP', fromNumber, {
+                            displayName: senderName,
+                            phoneNumber: cleanPhone,
+                        });
 
-                        if (codeRes.rows.length === 0) {
-                            await sendWhatsAppTextMessage(
-                                fromNumber,
-                                `❌ Kode penautan tidak valid atau sudah kedaluwarsa.\nSilakan generate kode baru di Web Dashboard atau aplikasi Jarvis.`
-                            );
+                        if (!result.success) {
+                            await sendWhatsAppTextMessage(fromNumber, `❌ ${result.message}`);
                             continue;
                         }
 
-                        const codeRow = codeRes.rows[0];
-
-                        // Cari user kanonik berdasarkan auth_user_id
-                        let targetUser = await db.query(
-                            'SELECT id, display_name FROM users WHERE auth_user_id = $1 LIMIT 1;',
-                            [codeRow.auth_user_id]
-                        );
-
-                        let canonicalUserId = targetUser.rows[0]?.id;
-
-                        // Jika user kanonik belum ada di users (user baru dari Web/Auth)
-                        if (!canonicalUserId) {
-                            const newId = `user_${String(codeRow.auth_user_id).replace(/-/g, '').substring(0, 16)}`;
-                            const createRes = await db.query(
-                                `INSERT INTO users (id, discord_user_id, auth_user_id, display_name, role, status, created_at, updated_at)
-                                 VALUES ($1, $1, $2, $3, 'USER', 'ACTIVE', NOW(), NOW())
-                                 RETURNING id;`,
-                                [newId, codeRow.auth_user_id, senderName]
-                            );
-                            canonicalUserId = createRes.rows[0].id;
-                        }
-
-                        // Tautkan nomor ke user_channels
-                        await db.query(
-                            `INSERT INTO user_channels (user_id, channel_type, external_user_id, phone_number, display_name, is_primary, status, created_at, updated_at)
-                             VALUES ($1, 'WHATSAPP', $2, $2, $3, TRUE, 'ACTIVE', NOW(), NOW())
-                             ON CONFLICT (channel_type, external_user_id) 
-                             DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = NOW();`,
-                            [canonicalUserId, fromNumber, senderName]
-                        );
-
-                        // Hapus kode OTP yang sudah sukses terpakai
-                        await db.query('DELETE FROM account_link_codes WHERE id = $1;', [codeRow.id]);
-
-                        console.log(`🔗 [WhatsApp Linking] Nomor ${fromNumber} berhasil ditautkan ke user kanonik ${canonicalUserId}`);
+                        const { canonicalUserId, role } = result.linked;
+                        console.log(`🔗 [WhatsApp Linking] Nomor ${fromNumber} berhasil ditautkan ke user kanonik ${canonicalUserId} (role: ${role})`);
                         await sendWhatsAppTextMessage(
                             fromNumber,
-                            `🎉 *SELAMAT!* Akun WhatsApp Anda (${fromNumber}) berhasil ditautkan ke akun Jarvis!\n\nSekarang Anda dapat mengakses seluruh asisten, pengingat, dan riwayat tugas langsung dari WhatsApp.`
+                            `🎉 *SELAMAT!* Nomor WhatsApp Anda (*${cleanPhone}*) berhasil diverifikasi dan ditautkan ke akun Web Jarvis!\n\n• ID Kanonik: \`${canonicalUserId}\`\n• Role: *${role}*\n\nSilakan refresh Web Dashboard Anda agar profil & riwayat langsung tersinkron.`
                         );
                         continue;
                     } catch (linkErr) {
                         console.error('❌ [WhatsApp Linking] Gagal memproses !link:', linkErr.message);
                         await sendWhatsAppTextMessage(
                             fromNumber,
-                            `Maaf, terjadi kendala saat menautkan akun. Silakan coba sesaat lagi.`
+                            linkErr.statusCode === 409
+                                ? `⛔ ${linkErr.message}`
+                                : `Maaf, terjadi kendala saat menautkan akun. Silakan coba sesaat lagi.`
                         );
                         continue;
                     }

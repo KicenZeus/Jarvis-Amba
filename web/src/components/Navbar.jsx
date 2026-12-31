@@ -6,11 +6,10 @@ import {
   Calendar, 
   Bell, 
   Wallet, 
-  Smartphone, 
+  Settings, 
   LogOut, 
   Bot,
   Activity,
-  Sparkles,
   ShieldCheck,
   Cpu
 } from 'lucide-react';
@@ -26,8 +25,7 @@ export default function Navbar({ activeTab, setActiveTab, user, onSignOut, isRea
     { id: 'reminders', label: 'Reminders', icon: Bell },
     { id: 'finance', label: 'Finance', icon: Wallet },
     { id: 'approvals', label: 'Approval', icon: ShieldCheck },
-    { id: 'personality', label: 'Persona', icon: Sparkles },
-    { id: 'devices', label: 'Perangkat', icon: Smartphone },
+    { id: 'settings', label: 'Pengaturan', icon: Settings },
     ...(isPrivileged ? [{ id: 'quotas', label: 'Kuota AI', icon: Cpu }] : []),
   ];
 

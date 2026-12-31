@@ -160,8 +160,8 @@ function containsBotTrigger(text, botId = null) {
     if (botId && (text.includes(`<@${botId}>`) || text.includes(`<@!${botId}>`))) {
         return true;
     }
-    // Kata "amba", "ambah", "mba", "maba", "hamba", atau "jarvis" di mana saja dalam kalimat, atau prefix !amba, /amba, atau command musik, VC, memori, proaktif, suara, web, analitik, keamanan, diagnostik, broadcast, dan notifikasi
-    const regex = /(\b(amba|ambah|mba|maba|hamba|jarvis)\b|^!(amba|jarvis|j|join|leave|vc|dc|play|p|pause|resume|unpause|skip|s|stop|queue|q|vol|v|volume|help|h|panduan|bantuan|mhelp|ahelp|memories|memori|ingatan|forget|lupakan|briefing|recap|snooze|voice|suara|diam|search|cari|cuaca|weather|baca|rangkum|analytics|analisis|stats|insight|role|myrole|audit|auditlog|security|safety|ping|health|status|diagnostik|broadcast|pengumuman|siarkan|notif|notifikasi)\b|^\/(amba|jarvis)\b)/i;
+    // Kata "amba", "ambah", "mba", "maba", "hamba", atau "jarvis" di mana saja dalam kalimat, atau prefix !amba, /amba, atau command musik, VC, memori, proaktif, suara, web, analitik, keamanan, diagnostik, broadcast, notifikasi, dan link
+    const regex = /(\b(amba|ambah|mba|maba|hamba|jarvis)\b|^!(amba|jarvis|j|join|leave|vc|dc|play|p|pause|resume|unpause|skip|s|stop|queue|q|vol|v|volume|help|h|panduan|bantuan|mhelp|ahelp|memories|memori|ingatan|forget|lupakan|briefing|recap|snooze|voice|suara|diam|search|cari|cuaca|weather|baca|rangkum|analytics|analisis|stats|insight|role|myrole|audit|auditlog|security|safety|ping|health|status|diagnostik|broadcast|pengumuman|siarkan|notif|notifikasi|link)\b|^\/(amba|jarvis)\b)/i;
     return regex.test(text);
 }
 
@@ -318,6 +318,37 @@ client.on(Events.MessageCreate, async (message) => {
         }
 
         const cleanedContent = cleanBotTrigger(rawText, botId);
+
+        // Penautan Akun Discord Inbound (!link <kode_6_digit>)
+        if (rawText.toLowerCase().startsWith('!link')) {
+            const parts = rawText.trim().split(/\s+/);
+            const linkCode = parts[1] ? parts[1].trim() : '';
+            if (!/^\d{6}$/.test(linkCode)) {
+                return message.reply(
+                    `⚠️ Format perintah penautan salah.\nGunakan: \`!link <kode_6_digit>\`\nContoh: \`!link 123456\`\n\nKode dapat dibuat dari menu **Pengaturan → Penautan Akun** di Web Dashboard Jarvis.`
+                );
+            }
+            try {
+                const { verifyInboundLinkCode } = require('./linkingService');
+                const result = await verifyInboundLinkCode(linkCode, 'DISCORD', message.author.id, {
+                    displayName: greetingInfo.cleanNickname,
+                    username: message.author.username,
+                });
+                if (!result.success) {
+                    return message.reply(`❌ ${result.message}`);
+                }
+                const { canonicalUserId, role } = result.linked;
+                return message.reply(
+                    `🎉 **SELAMAT!** Akun Discord Anda (<@${message.author.id}>) berhasil diverifikasi dan ditautkan ke Web Dashboard Jarvis!\n• ID Kanonik: \`${canonicalUserId}\`\n• Role: **${role}**\n\nSilakan refresh halaman Web Dashboard agar role & seluruh riwayat Anda langsung aktif.`
+                );
+            } catch (linkErr) {
+                return message.reply(
+                    linkErr.statusCode === 409
+                        ? `⛔ ${linkErr.message}`
+                        : `⚠️ Gagal menautkan akun: ${linkErr.message}`
+                );
+            }
+        }
 
         // Perintah Voice Channel: Join VC
         const isJoinVC = /(\b(join\s*vc|masuk\s*vc|gabung\s*vc|join\s*voice|masuk\s*voice)\b|^!(join|vc)\b)/i.test(cleanedContent || rawText);

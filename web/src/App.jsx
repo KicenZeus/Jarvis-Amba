@@ -10,8 +10,7 @@ import SchedulesTab from './components/SchedulesTab';
 import RemindersTab from './components/RemindersTab';
 import FinanceTab from './components/FinanceTab';
 import ApprovalsTab from './components/ApprovalsTab';
-import DevicesTab from './components/DevicesTab';
-import PersonalityTab from './components/PersonalityTab';
+import SettingsTab from './components/SettingsTab';
 import QuotaAdminTab from './components/QuotaAdminTab';
 
 export default function App() {
@@ -233,14 +232,11 @@ export default function App() {
                   user={user}
                 />
               )}
-              {activeTab === 'personality' && (
-                <PersonalityTab
+              {activeTab === 'settings' && (
+                <SettingsTab
                   user={user}
-                />
-              )}
-              {activeTab === 'devices' && (
-                <DevicesTab
                   onRefresh={refreshAllData}
+                  onAccountLinked={loadUserData}
                 />
               )}
               {activeTab === 'quotas' && (

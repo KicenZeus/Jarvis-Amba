@@ -53,7 +53,23 @@ async function request(endpoint, options = {}) {
 export const api = {
   // Auth & Profile
   getMe: () => request('/auth/me'),
+  getLinkedChannels: () => request('/auth/linked-channels'),
+  generateInboundLinkCode: (channel_type = 'WHATSAPP') =>
+    request('/auth/link-code', {
+      method: 'POST',
+      body: JSON.stringify({ channel_type }),
+    }),
   getWhatsAppLinkCode: () => request('/auth/link-code/whatsapp', { method: 'POST' }),
+  requestOutboundLinkOtp: (channel_type, external_id) =>
+    request('/auth/link/request', {
+      method: 'POST',
+      body: JSON.stringify({ channel_type, external_id }),
+    }),
+  verifyOutboundLinkOtp: (code) =>
+    request('/auth/link/verify', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
   getProfile: () => request('/profile'),
 
   // Dashboard
