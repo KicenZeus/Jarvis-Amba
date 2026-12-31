@@ -776,7 +776,7 @@ client.on(Events.MessageCreate, async (message) => {
             const parsed = parseBroadcastInput(rawPayload);
 
             if (!parsed.message) {
-                return message.reply(`❌ Pesan broadcast tidak boleh kosong.\n\nContoh:\n• Instan: \`!broadcast wa Halo semuanya!\`\n• Terjadwal: \`!broadcast jadwal 10m wa Pengumuman dalam 10 menit\`\n• Kontak Tertentu: \`!broadcast to:6288991185737 Halo Bos!\``);
+                return message.reply(`❌ Pesan broadcast tidak boleh kosong.\n\nContoh:\n• Instan: \`!broadcast wa Halo semuanya!\`\n• Terjadwal: \`!broadcast jadwal 10m wa Pengumuman dalam 10 menit\`\n• Kontak Tertentu: \`!broadcast to:6281234567890 Halo Bos!\``);
             }
 
             // 1. Kasus Terjadwal
@@ -1954,7 +1954,8 @@ function verifyInternalKey(req, res) {
 // Listener HTTP internal untuk notifikasi proaktif & Health Check (Phase 8)
 const notifyServer = http.createServer(async (req, res) => {
     // 1. Endpoint Health Check (Phase 8) & Uptime Pinger Keepalive
-    if (req.method === 'GET' && (req.url === '/health' || req.url === '/')) {
+    // Catatan: '/' diteruskan ke Express 5 agar Web Dashboard (web/dist) tampil di root domain.
+    if (req.method === 'GET' && req.url === '/health') {
         try {
             const wsPing = client.ws.ping;
             const healthData = await getCompleteHealthStatus(wsPing);

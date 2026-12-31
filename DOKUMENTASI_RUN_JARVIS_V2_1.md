@@ -108,7 +108,7 @@ Kapan saja Anda merestart Docker atau merasa WhatsApp tidak merespon:
    📌 INFORMASI UNTUK META DEVELOPER DASHBOARD:
    -------------------------------------------------------------------
    🔗 URL Callback    : https://layout-quebec-competing-sur.trycloudflare.com/webhook/whatsapp
-   🔑 Token Verifikasi: jarvis_amba_wa_secret_2026
+   🔑 Token Verifikasi: <WA_VERIFY_TOKEN_ANDA>
    -------------------------------------------------------------------
 
    🔍 Menguji respon webhook lokal melalui tunnel...
@@ -126,7 +126,7 @@ Kapan saja Anda merestart Docker atau merasa WhatsApp tidak merespon:
 4. Di kartu **Webhook**, klik tombol **Edit**:
    - **URL Callback:** Tempel URL hasil dari `check-whatsapp-url.bat`  
      *(Contoh: `https://layout-quebec-competing-sur.trycloudflare.com/webhook/whatsapp`)*
-   - **Token Verifikasi:** `jarvis_amba_wa_secret_2026`
+   - **Token Verifikasi:** `<WA_VERIFY_TOKEN_ANDA>`
 5. Klik **Verifikasi dan Simpan**.
 6. Klik **Kelola Bidang Webhook** (*Manage Webhook Fields*), pastikan baris **`messages`** berstatus **Berlangganan (*Subscribed*)**.
 
@@ -274,7 +274,7 @@ Untuk menjaga keamanan kuota LLM (Google Gemini Flash), kestabilan memori databa
 
 | Role | Level | Hak Akses Fitur WhatsApp & Discord | Siapa yang Dapat Mendaftarkan? |
 | :--- | :---: | :--- | :--- |
-| **👑 OWNER** | Level 4 | **Akses Total (Superuser):**<br>• Manajemen role (`!role set`, `!role list`)<br>• Pendaftaran user baru (`!daftar`)<br>• Broadcast instan & terjadwal (`!broadcast`)<br>• Seluruh tool AI, task, reminder, finance, memory, dan system | Ditetapkan mutlak untuk Owner (`kicenzeus`, Discord Snowflake `713137141072396370` / `344840856006459392`, WhatsApp `6288991185737`). |
+| **👑 OWNER** | Level 4 | **Akses Total (Superuser):**<br>• Manajemen role (`!role set`, `!role list`)<br>• Pendaftaran user baru (`!daftar`)<br>• Broadcast instan & terjadwal (`!broadcast`)<br>• Seluruh tool AI, task, reminder, finance, memory, dan system | Ditetapkan mutlak untuk Owner (`kicenzeus`, Discord Snowflake `713137141072396370` / `344840856006459392`, WhatsApp `6281234567890`). |
 | **🛡️ ADMIN** | Level 3 | **Operasional & Pengawasan:**<br>• Cek role pengguna lain (`!role check`)<br>• Akses audit log & kesehatan sistem<br>• Seluruh fitur AI pribadi (Task, Reminder, Finance, Vision, Web Search, Audio/TTS) | **Hanya OWNER** |
 | **👥 USER** | Level 2 | **Asisten AI Pribadi Lengkap:**<br>• Chat AI percakapan cerdas (n8n LangChain)<br>• Pencatatan tugas & jadwal pengingat (Reminder)<br>• Catatan keuangan & memori pribadi<br>• Voice note & sintesis audio TTS | **Hanya OWNER** |
 | **👤 GUEST / Belum Terdaftar** | Level 1 | **Tamu & Pengguna Baru:**<br>• **WhatsApp:** Dihentikan di gerbang adapter (tidak diteruskan ke n8n). Menerima 1x pesan singkat untuk mendaftar ke Owner.<br>• **Discord Server:** **BEBAS menggunakan bot musik di voice channel** (`!play`, `!skip`, `!queue`, `!pause`, dll.) dan `!help`. Namun chat AI privat dibatasi.<br>• Anti-Spam Debounce: 12 jam (tidak akan membanjiri chat jika spam chat). | Tamu umum / nomor atau ID Discord yang belum didaftarkan oleh Owner. |
@@ -371,7 +371,7 @@ Sistem mendukung 3 format waktu jadwal yang fleksibel (Zona WIB):
 ### 🎯 Opsi Filter Target Pengiriman:
 - **Saluran:** `ALL` (WhatsApp & Discord), `wa` (hanya WhatsApp), `discord` (hanya Discord).
 - **Role Pengguna:** `role:admin`, `role:user`, `role:owner`.
-- **Kontak Tertentu:** `to:6288991185737,841158598465159169` (pisahkan koma).
+- **Kontak Tertentu:** `to:6281234567890,841158598465159169` (pisahkan koma).
 
 ---
 
@@ -388,7 +388,7 @@ Sistem mendukung 3 format waktu jadwal yang fleksibel (Zona WIB):
   ```
 - Ke kontak tertentu saja:
   ```text
-  !broadcast to:6288991185737,628123456789 Halo Bos dan Tim!
+  !broadcast to:6281234567890,628123456789 Halo Bos dan Tim!
   ```
 - Ke role tertentu saja:
   ```text
@@ -406,7 +406,7 @@ Sistem mendukung 3 format waktu jadwal yang fleksibel (Zona WIB):
   ```
 - Kirim pada tanggal spesifik ke kontak tertentu:
   ```text
-  !broadcast jadwal 2026-10-17 08:00 to:6288991185737 Selamat pagi Bos, jadwal audit sistem hari ini.
+  !broadcast jadwal 2026-10-17 08:00 to:6281234567890 Selamat pagi Bos, jadwal audit sistem hari ini.
   ```
 
 #### C. Memantau & Membatalkan Antrean Jadwal
@@ -443,7 +443,7 @@ Sistem mendukung 3 format waktu jadwal yang fleksibel (Zona WIB):
      - **Mode 1: SEMUA USER** — Menampilkan seluruh kontak lengkap dengan nomor urut, platform, nomor WA / Discord ID, nama, dan role:
        ```text
        📋 DAFTAR KONTAK TERDAFTAR (Saluran: ALL)
-         (1) [WHATSAPP] 6288991185737    KicenZeus          👑 OWNER
+         (1) [WHATSAPP] 6281234567890    KicenZeus          👑 OWNER
          (2) [DISCORD ] 713137141072396370 KicenZeus          👑 OWNER
          (3) [DISCORD ] 1327340161675300949 𝚟𝚎𝚌𝚔𝚊𝚊       🛡️ ADMIN
          (4) [DISCORD ] 841158598465159169 boomer             🛡️ ADMIN

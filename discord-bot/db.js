@@ -13,7 +13,7 @@ if (process.env.DATABASE_URL) {
         host: process.env.DB_HOST || process.env.PGHOST || 'localhost',
         port: parseInt(process.env.DB_PORT || process.env.PGPORT, 10) || 5433,
         user: process.env.DB_USER || process.env.PGUSER || 'jarvis',
-        password: process.env.DB_PASSWORD || process.env.PGPASSWORD || 'jarvis_secure_pass_2026',
+        password: process.env.DB_PASSWORD || process.env.PGPASSWORD || '',
         database: process.env.DB_NAME || process.env.PGDATABASE || 'jarvis',
         ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
     };

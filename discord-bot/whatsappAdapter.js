@@ -20,10 +20,16 @@ const { generateDirectGeminiReply } = require('./aiDirectService');
  * Meta mengirimkan: hub.mode, hub.verify_token, hub.challenge
  */
 function handleWebhookVerification(req, res, urlObj) {
-    const verifyToken = process.env.WA_VERIFY_TOKEN || process.env.WHATSAPP_VERIFY_TOKEN || 'jarvis_amba_wa_secret_2026';
+    const verifyToken = process.env.WA_VERIFY_TOKEN || process.env.WHATSAPP_VERIFY_TOKEN;
     const mode = urlObj.searchParams.get('hub.mode');
     const token = urlObj.searchParams.get('hub.verify_token');
     const challenge = urlObj.searchParams.get('hub.challenge');
+
+    if (!verifyToken) {
+        console.error('❌ [WhatsApp] WA_VERIFY_TOKEN belum dikonfigurasi di environment!');
+        res.writeHead(500, { 'Content-Type': 'text/plain' });
+        return res.end('WA_VERIFY_TOKEN not configured');
+    }
 
     if (mode === 'subscribe' && token === verifyToken) {
         console.log('✅ [WhatsApp] Webhook Meta berhasil diverifikasi!');
@@ -127,7 +133,7 @@ async function uploadMetaMedia(buffer, mimeType, filename = 'audio.mp3') {
 
 /**
  * 4. Mengirim Pesan Teks ke WhatsApp Pengguna melalui Meta Cloud API
- * @param {string} to - Nomor telepon tujuan dengan kode negara (contoh: '6288991185737')
+ * @param {string} to - Nomor telepon tujuan dengan kode negara (contoh: '6281234567890')
  * @param {string} text - Teks balasan dari Jarvis
  */
 async function sendWhatsAppTextMessage(to, text) {
@@ -618,12 +624,17 @@ async function handleWebhookEvent(req, res, rawBody) {
                 let resolved = await channelService.resolveUserByChannel('WHATSAPP', fromNumber);
                 let internalUserId = resolved.userId;
 
-                const isOwner = cleanPhone === '6288991185737' || resolved.user?.role === 'OWNER';
+                const ownerWaNumbers = (process.env.OWNER_WA_NUMBERS || '')
+                    .split(',')
+                    .map((s) => s.trim().replace(/\D/g, ''))
+                    .filter(Boolean);
+                const ownerDiscordId = process.env.OWNER_DISCORD_ID || '713137141072396370';
+                const isOwner = ownerWaNumbers.includes(cleanPhone) || resolved.user?.role === 'OWNER';
 
                 // Jika nomor adalah Owner tapi belum ter-link di user_channels
                 if (isOwner && !resolved.isLinked) {
                     try {
-                        const ownerId = '713137141072396370';
+                        const ownerId = ownerDiscordId;
                         internalUserId = ownerId;
                         await channelService.linkUserChannel(ownerId, 'WHATSAPP', fromNumber, {
                             displayName: senderName,
@@ -997,7 +1008,7 @@ async function handleWebhookEvent(req, res, rawBody) {
                     if (!parsed.message) {
                         await sendWhatsAppTextMessage(
                             fromNumber,
-                            `❌ Pesan broadcast tidak boleh kosong.\n\nContoh:\n• Instan: \`!broadcast wa Halo semuanya!\`\n• Terjadwal: \`!broadcast jadwal 10m wa Pengumuman dalam 10 menit\`\n• Kontak Tertentu: \`!broadcast to:6288991185737 Halo Bos!\``
+                            `❌ Pesan broadcast tidak boleh kosong.\n\nContoh:\n• Instan: \`!broadcast wa Halo semuanya!\`\n• Terjadwal: \`!broadcast jadwal 10m wa Pengumuman dalam 10 menit\`\n• Kontak Tertentu: \`!broadcast to:6281234567890 Halo Bos!\``
                         );
                         continue;
                     }

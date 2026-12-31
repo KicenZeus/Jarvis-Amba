@@ -29,8 +29,8 @@ async function main() {
     console.log('       JARVIS V2.1 - STATUS WHATSAPP META WEBHOOK & ENDPOINTS       ');
     console.log('===================================================================\n');
 
-    const verifyToken = process.env.WA_VERIFY_TOKEN || process.env.WHATSAPP_VERIFY_TOKEN || 'jarvis_amba_wa_secret_2026';
-    const railwayBase = process.env.BOT_URL || 'https://jarvis-amba-production.up.railway.app';
+    const verifyToken = process.env.WA_VERIFY_TOKEN || process.env.WHATSAPP_VERIFY_TOKEN || '';
+    const railwayBase = process.env.BOT_URL || 'https://jarvis-amba-production-44cd3801.up.railway.app';
     const railwayWebhook = `${railwayBase}/webhook/whatsapp`;
 
     console.log(`🌐 1. MEMERIKSA WEBHOOK PRODUCTION (RAILWAY CLOUD)...`);

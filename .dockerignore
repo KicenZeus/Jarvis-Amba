@@ -1,0 +1,30 @@
+# Dependencies & build caches
+node_modules
+**/node_modules
+.git
+.github
+**/dist
+**/build
+**/.expo
+**/android
+**/ios
+
+# Environment & secrets (jangan pernah masuk ke image Docker!)
+.env
+.env.*
+*.env
+**/.env
+**/*.env
+!*.env.example
+!**/*.env.example
+
+# Media, dumps & scratch
+discord-bot/temp_audio
+temp_audio
+backups
+dump_*.sql
+*.log
+scratch
+mobile
+showcase_assets
+jarvis-antigravity-handoff

@@ -19,7 +19,7 @@ services:
     environment:
       - POSTGRES_DB=${DB_NAME:-jarvis}
       - POSTGRES_USER=${DB_USER:-jarvis}
-      - POSTGRES_PASSWORD=${DB_PASSWORD:-jarvis_secure_pass_2026}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
       - TZ=${TZ:-Asia/Jakarta}
     ports:
       - "5433:5432"
@@ -38,7 +38,7 @@ services:
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_USER=${DB_USER:-jarvis}
-      - DB_PASSWORD=${DB_PASSWORD:-jarvis_secure_pass_2026}
+      - DB_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
       - DB_NAME=${DB_NAME:-jarvis}
       - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://n8n:5678/webhook/jarvis-discord}
       - TZ=${TZ:-Asia/Jakarta}

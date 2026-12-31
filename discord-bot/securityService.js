@@ -211,11 +211,16 @@ async function getUserRole(userId, forceFresh = false) {
             .map((s) => s.trim())
             .filter(Boolean);
 
+        const ownerWaNumbers = (process.env.OWNER_WA_NUMBERS || '')
+            .split(',')
+            .map((s) => s.trim().replace(/\D/g, ''))
+            .filter(Boolean);
+
         const isKnownDeveloper =
             ownerEnvIds.includes(String(userId)) ||
+            ownerWaNumbers.includes(String(userId).replace(/\D/g, '')) ||
             userId === '713137141072396370' ||
-            userId === '344840856006459392' ||
-            userId === '6288991185737';
+            userId === '344840856006459392';
 
         if (isKnownDeveloper) {
             roleCache.set(userId, { role: ROLES.OWNER.name, expiresAt: Date.now() + CACHE_TTL_MS });
@@ -280,7 +285,11 @@ async function getUserRole(userId, forceFresh = false) {
 async function isAuthorizedOwner(userId) {
     if (!userId) return false;
     const cleanId = String(userId).trim().replace(/\D/g, '');
-    const OWNER_IDS = ['713137141072396370', '344840856006459392', '6288991185737'];
+    const ownerWaNumbers = (process.env.OWNER_WA_NUMBERS || '')
+        .split(',')
+        .map((s) => s.trim().replace(/\D/g, ''))
+        .filter(Boolean);
+    const OWNER_IDS = ['713137141072396370', '344840856006459392', ...ownerWaNumbers];
     if (OWNER_IDS.includes(String(userId).trim()) || OWNER_IDS.includes(cleanId)) {
         return true;
     }

@@ -148,7 +148,7 @@ Jika semua berjalan normal, saat mengecek log bot (`docker logs jarvis-bot`):
 Dan saat mengecek WhatsApp status (`check-whatsapp-url.bat`):
 ```text
 🔗 URL Callback    : https://<subdomain>.trycloudflare.com/webhook/whatsapp
-🔑 Token Verifikasi: jarvis_amba_wa_secret_2026
+🔑 Token Verifikasi: <WA_VERIFY_TOKEN_ANDA>
 ✅ Webhook Endpoint: ONLINE & VALID! (Respon 200 OK)
 ```
 
@@ -530,7 +530,7 @@ Fitur Broadcast (instan maupun terjadwal) **100% eksklusif hanya untuk OWNER** d
 - **Dari WhatsApp / Discord:**
   - **Broadcast Instan:** `!broadcast <pesan>` atau `!broadcast wa <pesan>` atau `!broadcast discord <pesan>`
   - **Broadcast Terjadwal:** `!broadcast jadwal 15m <pesan>` atau `!broadcast jadwal 17:30 <pesan>` atau `!broadcast jadwal 2026-10-17 09:00 <pesan>`
-  - **Filter Role & Kontak Khusus:** `!broadcast role:admin <pesan>` atau `!broadcast to:6288991185737,841158598465159169 <pesan>`
+  - **Filter Role & Kontak Khusus:** `!broadcast role:admin <pesan>` atau `!broadcast to:6281234567890,841158598465159169 <pesan>`
   - **Lihat Antrean Jadwal:** `!broadcast jadwal list`
   - **Batalkan Jadwal:** `!broadcast batal <id>`
 - **Dari PC Sekali Klik:** Double-click file **`broadcast.bat`** di folder project `D:\Dev\project\n8n\Jarvis` untuk membuka menu interaktif (kirim instan, jadwalkan, cek list, atau batalkan jadwal).

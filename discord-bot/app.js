@@ -22,15 +22,25 @@ app.use('/webhook/whatsapp', express.raw({ type: 'application/json' }), (req, re
 });
 
 // 2. Standard Body Parsers & CORS
+const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
 app.use(cors({
     origin: (origin, callback) => {
         // Izinkan request tanpa origin (mobile apps, server-to-server, curl)
         if (!origin) return callback(null, true);
-        // Izinkan domain Railway, localhost, dan skema mobile jarvis://
-        if (origin.includes('up.railway.app') || origin.includes('localhost') || origin.startsWith('jarvis://')) {
+        // Izinkan domain Railway, localhost, skema mobile jarvis://, dan ALLOWED_ORIGINS
+        if (
+            origin.includes('.up.railway.app') ||
+            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+            origin.startsWith('jarvis://') ||
+            extraAllowedOrigins.includes(origin)
+        ) {
             return callback(null, true);
         }
-        return callback(null, true);
+        return callback(new Error(`CORS origin tidak diizinkan: ${origin}`), false);
     },
     credentials: true,
 }));

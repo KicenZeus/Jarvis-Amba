@@ -16,6 +16,12 @@ export default function AuthModal({ onAuthenticated }) {
     setInfoMessage(null);
     setLoading(true);
 
+    if (!isSupabaseConfigured || !supabase) {
+      setErrorMessage('Konfigurasi Supabase (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) belum diatur.');
+      setLoading(false);
+      return;
+    }
+
     try {
       if (isLogin) {
         const { data, error } = await supabase.auth.signInWithPassword({
@@ -163,23 +169,25 @@ export default function AuthModal({ onAuthenticated }) {
           </button>
         </form>
 
-        {/* Divider & Dev Bypass */}
-        <div className="mt-6 pt-5 border-t border-slate-800">
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-3">
-            <span>Akses Cepat Pengembang</span>
-            <span className="flex items-center gap-1 text-emerald-400">
-              <ShieldCheck className="w-3.5 h-3.5" /> Owner Mode
-            </span>
+        {/* Divider & Dev Bypass (HANYA tampil saat mode development lokal) */}
+        {import.meta.env.DEV && (
+          <div className="mt-6 pt-5 border-t border-slate-800">
+            <div className="flex items-center justify-between text-xs text-slate-400 mb-3">
+              <span>Akses Cepat Pengembang</span>
+              <span className="flex items-center gap-1 text-emerald-400">
+                <ShieldCheck className="w-3.5 h-3.5" /> Owner Mode
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleDeveloperBypass}
+              className="w-full bg-slate-800 hover:bg-slate-700/80 text-slate-200 text-xs font-medium py-2 px-3 rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Masuk Langsung sebagai Owner (KicenZeus)</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleDeveloperBypass}
-            className="w-full bg-slate-800 hover:bg-slate-700/80 text-slate-200 text-xs font-medium py-2 px-3 rounded-xl border border-slate-700 flex items-center justify-center gap-2 transition-colors"
-          >
-            <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Masuk Langsung sebagai Owner (KicenZeus)</span>
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

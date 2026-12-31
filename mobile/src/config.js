@@ -13,6 +13,6 @@ export const API_BASE_URL = extra.apiUrl || (
     : 'http://localhost:5001/api/v1'
 );
 
-export const SUPABASE_URL = extra.supabaseUrl || 'https://yrqdmvssmrzjafayefty.supabase.co';
-export const SUPABASE_ANON_KEY = extra.supabaseAnonKey || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy_anon_key';
+export const SUPABASE_URL = extra.supabaseUrl || '';
+export const SUPABASE_ANON_KEY = extra.supabaseAnonKey || '';
 

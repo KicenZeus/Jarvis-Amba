@@ -30,8 +30,12 @@ async function isAuthorizedOwner(userId) {
     if (!userId) return false;
     const cleanId = String(userId).trim().replace(/\D/g, '');
 
-    // Whitelist ID Owner Utama (Discord & WhatsApp)
-    const OWNER_IDS = ['713137141072396370', '344840856006459392', '6288991185737'];
+    // Whitelist ID Owner Utama (Discord & WhatsApp via ENV)
+    const ownerWaNumbers = (process.env.OWNER_WA_NUMBERS || '')
+        .split(',')
+        .map((s) => s.trim().replace(/\D/g, ''))
+        .filter(Boolean);
+    const OWNER_IDS = ['713137141072396370', '344840856006459392', ...ownerWaNumbers];
     if (OWNER_IDS.includes(String(userId).trim()) || OWNER_IDS.includes(cleanId)) {
         return true;
     }
@@ -549,8 +553,8 @@ async function processPendingScheduledBroadcasts(discordClient = null) {
  * Contoh:
  * - "wa role:admin Pesan rapat"
  * - "jadwal 10m wa Pengumuman dalam 10 menit"
- * - "to:6288991185737,6281359944500 Rapat jam 15:30"
- * - "jadwal 2026-10-17 08:00 to:6288991185737 Besok pagi ya"
+ * - "to:6281234567890,6289876543210 Rapat jam 15:30"
+ * - "jadwal 2026-10-17 08:00 to:6281234567890 Besok pagi ya"
  */
 function parseBroadcastInput(inputText) {
     let text = (inputText || '').trim();
@@ -595,7 +599,7 @@ function parseBroadcastInput(inputText) {
                 targetRole = lower.replace(/^role:/, '').toUpperCase();
                 continue;
             }
-            // Target Kontak/Recipients: 'to:6288991185737,841158598465159169'
+            // Target Kontak/Recipients: 'to:6281234567890,841158598465159169'
             else if (lower.startsWith('to:')) {
                 const rawList = token.replace(/^to:/i, '');
                 targetRecipients = rawList.split(',').map((s) => s.trim()).filter(Boolean);

@@ -17,17 +17,29 @@ function parseJwtPayload(token) {
 }
 
 /**
- * Verifikasi signature JWT jika SUPABASE_JWT_SECRET tersedia
+ * Verifikasi signature JWT menggunakan HMAC SHA-256 + timingSafeEqual
+ * - Production: WAJIB ada SUPABASE_JWT_SECRET (fail-closed jika kosong)
+ * - Development/Test: boleh bypass jika SUPABASE_JWT_SECRET belum diset dan NODE_ENV !== 'production'
  */
 function verifyJwtSignature(token, secret) {
-    if (!secret) return true; // Bypass signature check jika secret belum diset di development
+    if (!secret) {
+        return process.env.NODE_ENV !== 'production';
+    }
     try {
-        const [headerB64, payloadB64, signatureB64] = token.split('.');
+        const parts = token.split('.');
+        if (parts.length !== 3) return false;
+        const [headerB64, payloadB64, signatureB64] = parts;
+        if (!headerB64 || !payloadB64 || !signatureB64) return false;
+
         const expectedSig = crypto
             .createHmac('sha256', secret)
             .update(`${headerB64}.${payloadB64}`)
             .digest('base64url');
-        return expectedSig === signatureB64;
+
+        const expectedBuf = Buffer.from(expectedSig, 'utf8');
+        const actualBuf = Buffer.from(signatureB64, 'utf8');
+        if (expectedBuf.length !== actualBuf.length) return false;
+        return crypto.timingSafeEqual(expectedBuf, actualBuf);
     } catch (_) {
         return false;
     }
@@ -49,7 +61,11 @@ async function authenticateJwt(req, res, next) {
     }
 
     const secret = process.env.SUPABASE_JWT_SECRET;
-    if (secret && !verifyJwtSignature(token, secret)) {
+    if (process.env.NODE_ENV === 'production' && !secret) {
+        console.error('❌ [Security] SUPABASE_JWT_SECRET belum dikonfigurasi di production!');
+        return res.apiError('SERVER_MISCONFIGURED', 'Konfigurasi autentikasi server belum lengkap', [], 500);
+    }
+    if (!verifyJwtSignature(token, secret)) {
         return res.apiError('UNAUTHORIZED', 'Signature token JWT tidak valid', [], 401);
     }
 
