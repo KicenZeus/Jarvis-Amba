@@ -177,6 +177,18 @@ export default function QuotaAdminTab({ user }) {
                       <div className="text-[11px] text-slate-500 font-mono">
                         {u.callsign ? `@${u.callsign} · ` : ''}{u.id}
                       </div>
+                      {Array.isArray(u.linkedChannels) && u.linkedChannels.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {u.linkedChannels.map((ch) => (
+                            <span
+                              key={ch}
+                              className="px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[10px] font-medium text-slate-300"
+                            >
+                              {ch}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3 px-4">

@@ -215,14 +215,15 @@ async function listAllUserQuotas() {
 
     const usersRes = await db.query(
         `SELECT 
-            u.id, u.display_name, u.callsign, u.role, u.status,
+            u.id, u.display_name, u.callsign, u.role, u.status, u.auth_user_id,
             q.daily_token_limit, q.daily_message_limit, q.max_input_chars, q.is_unlimited,
             COALESCE(d.prompt_tokens, 0) AS today_prompt_tokens,
             COALESCE(d.completion_tokens, 0) AS today_completion_tokens,
             COALESCE(d.total_tokens, 0) AS today_total_tokens,
             COALESCE(d.message_count, 0) AS today_messages,
             COALESCE(w.tokens_7d, 0) AS tokens_7d,
-            COALESCE(w.messages_7d, 0) AS messages_7d
+            COALESCE(w.messages_7d, 0) AS messages_7d,
+            COALESCE(ch.channels, ARRAY[]::text[]) AS linked_channels
          FROM users u
          LEFT JOIN user_token_quotas q ON q.user_id = u.id
          LEFT JOIN ai_token_usage_daily d ON d.user_id = u.id AND d.usage_date = $1::date
@@ -232,6 +233,12 @@ async function listAllUserQuotas() {
              WHERE usage_date >= ($1::date - INTERVAL '6 days')
              GROUP BY user_id
          ) w ON w.user_id = u.id
+         LEFT JOIN (
+             SELECT user_id, ARRAY_AGG(DISTINCT channel_type ORDER BY channel_type) AS channels
+             FROM user_channels
+             WHERE status = 'ACTIVE'
+             GROUP BY user_id
+         ) ch ON ch.user_id = u.id
          ORDER BY COALESCE(d.total_tokens, 0) DESC, u.created_at ASC;`,
         [usageDate]
     );
@@ -253,12 +260,18 @@ async function listAllUserQuotas() {
         const dailyMessageLimit = isUnlimited ? null : (r.daily_message_limit ?? DEFAULT_DAILY_MESSAGE_LIMIT);
         const todayTokens = parseInt(r.today_total_tokens || 0, 10);
 
+        const channels = Array.isArray(r.linked_channels) ? [...r.linked_channels] : [];
+        if (r.auth_user_id && !channels.includes('WEB')) {
+            channels.push('WEB');
+        }
+
         return {
             id: r.id,
             displayName: r.display_name,
             callsign: r.callsign,
             role: r.role || 'USER',
             status: r.status || 'ACTIVE',
+            linkedChannels: channels,
             isUnlimited,
             isPrivilegedRole: privileged,
             dailyTokenLimit,

@@ -95,6 +95,140 @@ async function findExistingUserByExternalId(clientOrDb, channelType, cleanExtern
     return null;
 }
 
+const ROLE_RANK = {
+    BLOCKED: 0,
+    USER: 1,
+    ADMIN: 2,
+    OWNER: 3,
+};
+
+function pickHigherRole(roleA, roleB) {
+    const a = String(roleA || 'USER').toUpperCase();
+    const b = String(roleB || 'USER').toUpperCase();
+    return (ROLE_RANK[a] || 1) >= (ROLE_RANK[b] || 1) ? a : b;
+}
+
+/**
+ * Memindahkan seluruh data dari baris sementara Web (user_<uuid>) ke akun kanonik lama
+ * agar setelah penautan menjadi 1 kesatuan akun tanpa data yatim atau akun ganda.
+ */
+async function mergeTemporaryWebUser(client, fromUserId, toUserId) {
+    if (!fromUserId || !toUserId || fromUserId === toUserId) return;
+
+    // 1. Pindahkan tabel sederhana berkolom user_id
+    const simpleUserTables = [
+        'tasks',
+        'schedules',
+        'reminders',
+        'financial_transactions',
+        'financial_events',
+        'finance_notification_sources',
+        'chat_rooms',
+        'conversations',
+        'memories',
+        'notes',
+        'approvals',
+        'security_audit_log',
+        'client_operations',
+        'user_devices',
+        'agent_runs',
+        'proactive_logs',
+        'audit_logs',
+    ];
+
+    for (const table of simpleUserTables) {
+        await client.query(`SAVEPOINT sp_merge_${table};`);
+        try {
+            await client.query(`UPDATE ${table} SET user_id = $2 WHERE user_id = $1;`, [fromUserId, toUserId]);
+            await client.query(`RELEASE SAVEPOINT sp_merge_${table};`);
+        } catch (err) {
+            await client.query(`ROLLBACK TO SAVEPOINT sp_merge_${table};`);
+            // Abaikan hanya jika tabel belum ada atau konflik unik minor pada data opsional
+            if (!['42P01', '42703', '23505'].includes(err.code)) {
+                throw err;
+            }
+        }
+    }
+
+    // 2. Pindahkan user_channels (hindari duplikat channel_type + external_user_id)
+    await client.query(
+        `DELETE FROM user_channels uc_from
+         WHERE uc_from.user_id = $1
+           AND EXISTS (
+               SELECT 1 FROM user_channels uc_to
+               WHERE uc_to.user_id = $2
+                 AND uc_to.channel_type = uc_from.channel_type
+                 AND uc_to.external_user_id = uc_from.external_user_id
+           );`,
+        [fromUserId, toUserId]
+    );
+    await client.query(`UPDATE user_channels SET user_id = $2, updated_at = NOW() WHERE user_id = $1;`, [fromUserId, toUserId]);
+
+    // 3. Pindahkan user_preferences & notification_preferences jika belum ada di target
+    await client.query(`SAVEPOINT sp_merge_prefs;`);
+    try {
+        await client.query(
+            `DELETE FROM user_preferences up_from
+             WHERE up_from.user_id = $1
+               AND EXISTS (
+                   SELECT 1 FROM user_preferences up_to
+                   WHERE up_to.user_id = $2 AND up_to.channel_type = up_from.channel_type
+               );`,
+            [fromUserId, toUserId]
+        );
+        await client.query(`UPDATE user_preferences SET user_id = $2 WHERE user_id = $1;`, [fromUserId, toUserId]);
+        await client.query(`RELEASE SAVEPOINT sp_merge_prefs;`);
+    } catch (_) {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_merge_prefs;`);
+    }
+
+    await client.query(`SAVEPOINT sp_merge_notif_prefs;`);
+    try {
+        await client.query(
+            `DELETE FROM notification_preferences np_from
+             WHERE np_from.user_id = $1
+               AND EXISTS (
+                   SELECT 1 FROM notification_preferences np_to
+                   WHERE np_to.user_id = $2
+                     AND np_to.event_type = np_from.event_type
+                     AND np_to.channel_type = np_from.channel_type
+               );`,
+            [fromUserId, toUserId]
+        );
+        await client.query(`UPDATE notification_preferences SET user_id = $2 WHERE user_id = $1;`, [fromUserId, toUserId]);
+        await client.query(`RELEASE SAVEPOINT sp_merge_notif_prefs;`);
+    } catch (_) {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_merge_notif_prefs;`);
+    }
+
+    // 4. Gabungkan pemakaian token harian (ai_token_usage_daily) & kuota
+    await client.query(`SAVEPOINT sp_merge_quota;`);
+    try {
+        await client.query(
+            `INSERT INTO ai_token_usage_daily (user_id, usage_date, prompt_tokens, completion_tokens, total_tokens, message_count, updated_at)
+             SELECT $2, usage_date, prompt_tokens, completion_tokens, total_tokens, message_count, NOW()
+             FROM ai_token_usage_daily
+             WHERE user_id = $1
+             ON CONFLICT (user_id, usage_date)
+             DO UPDATE SET
+                 prompt_tokens = ai_token_usage_daily.prompt_tokens + EXCLUDED.prompt_tokens,
+                 completion_tokens = ai_token_usage_daily.completion_tokens + EXCLUDED.completion_tokens,
+                 total_tokens = ai_token_usage_daily.total_tokens + EXCLUDED.total_tokens,
+                 message_count = ai_token_usage_daily.message_count + EXCLUDED.message_count,
+                 updated_at = NOW();`,
+            [fromUserId, toUserId]
+        );
+        await client.query(`DELETE FROM ai_token_usage_daily WHERE user_id = $1;`, [fromUserId]);
+        await client.query(`DELETE FROM user_token_quotas WHERE user_id = $1;`, [fromUserId]);
+        await client.query(`RELEASE SAVEPOINT sp_merge_quota;`);
+    } catch (_) {
+        await client.query(`ROLLBACK TO SAVEPOINT sp_merge_quota;`);
+    }
+
+    // 5. Hapus baris placeholder sementara dari users agar tidak tersisa akun ganda di Admin
+    await client.query(`DELETE FROM users WHERE id = $1;`, [fromUserId]);
+}
+
 /**
  * Menautkan channel (Discord / WhatsApp) ke authUserId secara atomik & aman
  */
@@ -152,17 +286,15 @@ async function linkChannelToAuthUser({
             finalRole = existingChannelUser.role || 'USER';
             finalDisplayName = existingChannelUser.display_name || displayName || cleanExternalId;
 
-            // Jika sebelumnya web user sempat punya placeholder sementara (user_<uuid>), lepas auth_user_id-nya agar tidak bentrok
             if (currentAuthRow && currentAuthRow.id !== canonicalUserId) {
-                if (String(currentAuthRow.id).startsWith('user_') && currentAuthRow.role === 'USER') {
-                    await client.query(
-                        `UPDATE users SET auth_user_id = NULL, updated_at = NOW() WHERE id = $1;`,
-                        [currentAuthRow.id]
-                    );
+                if (String(currentAuthRow.id).startsWith('user_')) {
+                    // Gabungkan seluruh data Web sementara ke akun lama & hapus baris placeholder
+                    finalRole = pickHigherRole(existingChannelUser.role, currentAuthRow.role);
+                    await mergeTemporaryWebUser(client, currentAuthRow.id, canonicalUserId);
                 } else {
-                    // Jika sudah terikat ke akun kanonik lain (misal sudah link Discord lalu mau link WA), tetap pakai currentAuthRow
+                    // Jika authUserId sudah terikat ke akun kanonik permanen lain (mis. sudah link Discord, sekarang link WA)
                     canonicalUserId = currentAuthRow.id;
-                    finalRole = currentAuthRow.role || finalRole;
+                    finalRole = pickHigherRole(currentAuthRow.role, existingChannelUser.role);
                     finalDisplayName = currentAuthRow.display_name || finalDisplayName;
                 }
             }
@@ -170,10 +302,11 @@ async function linkChannelToAuthUser({
             await client.query(
                 `UPDATE users
                  SET auth_user_id = $2,
+                     role = $4,
                      display_name = COALESCE(display_name, $3),
                      updated_at = NOW()
                  WHERE id = $1;`,
-                [canonicalUserId, authUserId, finalDisplayName]
+                [canonicalUserId, authUserId, finalDisplayName, finalRole]
             );
         } else if (currentAuthRow) {
             canonicalUserId = currentAuthRow.id;
@@ -196,7 +329,7 @@ async function linkChannelToAuthUser({
             );
         }
 
-        // 3. Upsert user_channels
+        // 3. Upsert user_channels untuk channel yang baru ditautkan & pastikan channel WEB juga tercatat
         await client.query(
             `INSERT INTO user_channels (
                 user_id, channel_type, external_user_id, phone_number, display_name, username, is_primary, status, created_at, updated_at
@@ -218,6 +351,20 @@ async function linkChannelToAuthUser({
                 username,
             ]
         );
+
+        if (authUserId && /^[0-9a-f-]{36}$/i.test(String(authUserId))) {
+            await client.query(
+                `INSERT INTO user_channels (
+                    user_id, channel_type, external_user_id, display_name, is_primary, status, created_at, updated_at
+                 ) VALUES ($1, 'WEB', $2, $3, FALSE, 'ACTIVE', NOW(), NOW())
+                 ON CONFLICT (channel_type, external_user_id)
+                 DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    status = 'ACTIVE',
+                    updated_at = NOW();`,
+                [canonicalUserId, authUserId, finalDisplayName]
+            );
+        }
 
         await client.query('COMMIT');
 

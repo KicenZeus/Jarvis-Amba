@@ -11,6 +11,16 @@ const db = require('../../../db');
  */
 router.get('/me', authLimiter, authenticateJwt, async (req, res) => {
     try {
+        if (req.user.auth_user_id && /^[0-9a-f-]{36}$/i.test(String(req.user.auth_user_id))) {
+            await db.query(
+                `INSERT INTO user_channels (user_id, channel_type, external_user_id, display_name, is_primary, status, created_at, updated_at)
+                 VALUES ($1, 'WEB', $2, $3, FALSE, 'ACTIVE', NOW(), NOW())
+                 ON CONFLICT (channel_type, external_user_id)
+                 DO UPDATE SET user_id = EXCLUDED.user_id, status = 'ACTIVE', updated_at = NOW();`,
+                [req.user.id, req.user.auth_user_id, req.user.displayName || 'Web User']
+            ).catch(() => {});
+        }
+
         const userRes = await db.query(
             `SELECT id, display_name, role, status, callsign, created_at, updated_at 
              FROM users 

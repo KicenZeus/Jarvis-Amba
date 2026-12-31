@@ -170,14 +170,38 @@ async function authenticateJwt(req, res, next) {
         const authUserId = payload.sub; // UUID dari Supabase Auth
         // Resolusi user_id kanonik dari database
         // Cek baris users berdasarkan auth_user_id (atau ID langsung jika match)
-        const userRes = await db.query(
+        let userRes = await db.query(
             'SELECT id, role, display_name, status FROM users WHERE auth_user_id::text = $1 OR id = $1 OR discord_user_id = $1 LIMIT 1;',
             [authUserId]
         );
 
         let canonicalUserId = authUserId;
         let role = 'USER';
-        let displayName = payload.email || 'User';
+        let displayName =
+            payload.user_metadata?.full_name ||
+            payload.user_metadata?.name ||
+            (payload.email ? payload.email.split('@')[0] : 'Web User');
+
+        // Auto-provision user Web baru ke public.users saat login JWT valid pertama kali
+        if (userRes.rows.length === 0 && /^[0-9a-f-]{36}$/i.test(String(authUserId))) {
+            const newCanonicalId = `user_${String(authUserId).replace(/-/g, '').substring(0, 16)}`;
+            await db.query(
+                `INSERT INTO users (id, discord_user_id, auth_user_id, display_name, role, status, created_at, updated_at)
+                 VALUES ($1, $1, $2, $3, 'USER', 'ACTIVE', NOW(), NOW())
+                 ON CONFLICT (id) DO NOTHING;`,
+                [newCanonicalId, authUserId, displayName]
+            );
+            await db.query(
+                `INSERT INTO user_channels (user_id, channel_type, external_user_id, display_name, is_primary, status, created_at, updated_at)
+                 VALUES ($1, 'WEB', $2, $3, TRUE, 'ACTIVE', NOW(), NOW())
+                 ON CONFLICT (channel_type, external_user_id) DO NOTHING;`,
+                [newCanonicalId, authUserId, displayName]
+            );
+            userRes = await db.query(
+                'SELECT id, role, display_name, status FROM users WHERE auth_user_id::text = $1 OR id = $1 LIMIT 1;',
+                [authUserId]
+            );
+        }
 
         if (userRes.rows.length > 0) {
             const userRow = userRes.rows[0];
