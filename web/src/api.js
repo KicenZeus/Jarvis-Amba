@@ -70,6 +70,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code }),
     }),
+  unlinkChannel: (channelType, externalId = null) =>
+    request(
+      `/auth/linked-channels/${encodeURIComponent(channelType)}${
+        externalId ? `?external_id=${encodeURIComponent(externalId)}` : ''
+      }`,
+      { method: 'DELETE' }
+    ),
   getProfile: () => request('/profile'),
 
   // Dashboard

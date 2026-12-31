@@ -97,7 +97,7 @@ router.post('/link-code', authLimiter, authenticateJwt, async (req, res) => {
         return res.apiSuccess(result, {}, 201);
     } catch (err) {
         console.error('❌ [LinkCode API] Gagal generate kode OTP:', err.message);
-        return res.apiError('INTERNAL_ERROR', 'Gagal membuat kode penautan akun', [], 500);
+        return res.apiError(err.code || 'INTERNAL_ERROR', err.message || 'Gagal membuat kode penautan akun', [], err.statusCode || 500);
     }
 });
 
@@ -162,6 +162,31 @@ router.post('/link/verify', authLimiter, authenticateJwt, async (req, res) => {
             linked,
             channels,
             message: `Akun ${linked.channelType} (${linked.externalUserId}) berhasil diverifikasi dan ditautkan! Role Anda: ${linked.role}.`,
+        });
+    } catch (err) {
+        return res.apiError(err.code || 'INTERNAL_ERROR', err.message, [], err.statusCode || 500);
+    }
+});
+
+/**
+ * DELETE /api/v1/auth/linked-channels/:channelType
+ * Mencabut penautan akun DISCORD atau WHATSAPP dari akun Web saat ini
+ */
+router.delete('/linked-channels/:channelType', authLimiter, authenticateJwt, async (req, res) => {
+    try {
+        const channelType = String(req.params.channelType || '').toUpperCase();
+        const externalId = req.query.external_id || req.body?.external_id || null;
+        const result = await linkingService.unlinkChannelFromAuthUser({
+            authUserId: req.user.auth_user_id,
+            canonicalUserId: req.user.id,
+            channelType,
+            externalId,
+        });
+        const channels = await linkingService.getLinkedChannelsForUser(result.canonicalUserId).catch(() => []);
+        return res.apiSuccess({
+            unlinked: result,
+            channels,
+            message: `Penautan ${channelType} berhasil dicabut.`,
         });
     } catch (err) {
         return res.apiError(err.code || 'INTERNAL_ERROR', err.message, [], err.statusCode || 500);

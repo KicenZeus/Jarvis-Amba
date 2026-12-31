@@ -230,6 +230,39 @@ async function mergeTemporaryWebUser(client, fromUserId, toUserId) {
 }
 
 /**
+ * Memastikan user Web (authUserId) belum memiliki channel aktif untuk platform tersebut (maks 1 DISCORD + 1 WHATSAPP)
+ */
+async function assertChannelNotAlreadyLinkedForAuthUser(clientOrDb, authUserId, channelType) {
+    const ch = String(channelType || '').toUpperCase();
+    if (!['DISCORD', 'WHATSAPP'].includes(ch)) return;
+
+    const authRes = await clientOrDb.query(
+        `SELECT id FROM users WHERE auth_user_id = $1 LIMIT 1;`,
+        [authUserId]
+    );
+    if (authRes.rows.length === 0) return;
+
+    const userId = authRes.rows[0].id;
+    const chRes = await clientOrDb.query(
+        `SELECT external_user_id
+         FROM user_channels
+         WHERE user_id = $1 AND channel_type = $2 AND status = 'ACTIVE'
+         LIMIT 1;`,
+        [userId, ch]
+    );
+
+    if (chRes.rows.length > 0) {
+        const existingId = chRes.rows[0].external_user_id;
+        const err = new Error(
+            `Akun Anda sudah tertaut dengan ${ch} (${existingId}). Cabut penautan terlebih dahulu jika ingin menautkan akun ${ch} lain.`
+        );
+        err.statusCode = 409;
+        err.code = 'CHANNEL_TYPE_ALREADY_LINKED';
+        throw err;
+    }
+}
+
+/**
  * Menautkan channel (Discord / WhatsApp) ke authUserId secara atomik & aman
  */
 async function linkChannelToAuthUser({
@@ -253,6 +286,9 @@ async function linkChannelToAuthUser({
     const client = await db.getClient();
     try {
         await client.query('BEGIN');
+
+        // 0. Pastikan user Web belum memiliki channel aktif untuk platform ini
+        await assertChannelNotAlreadyLinkedForAuthUser(client, authUserId, ch);
 
         // 1. Cek apakah akun eksternal ini sudah terdaftar di public.users / user_channels
         const existingChannelUser = await findExistingUserByExternalId(client, ch, cleanExternalId);
@@ -388,6 +424,7 @@ async function linkChannelToAuthUser({
  */
 async function createInboundLinkCode(authUserId, channelType = 'WHATSAPP') {
     const ch = String(channelType || 'WHATSAPP').toUpperCase();
+    await assertChannelNotAlreadyLinkedForAuthUser(db, authUserId, ch);
     const code = generateOtpCode();
     const codeHash = hashOtp(code);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
@@ -471,6 +508,9 @@ async function requestOutboundLinkOtp(authUserId, channelType, rawExternalId) {
         err.code = 'VALIDATION_ERROR';
         throw err;
     }
+
+    // Pastikan user Web belum memiliki channel aktif untuk platform ini
+    await assertChannelNotAlreadyLinkedForAuthUser(db, authUserId, ch);
 
     // Pastikan akun target belum ditautkan ke auth_user_id lain
     const existing = await findExistingUserByExternalId(db, ch, cleanExternalId);
@@ -625,6 +665,99 @@ async function getLinkedChannelsForUser(canonicalUserId) {
     return res.rows;
 }
 
+/**
+ * Mencabut penautan channel (DISCORD / WHATSAPP) dari akun Web saat ini.
+ * Jika yang dicabut adalah channel tambahan, hanya menghapus baris user_channels.
+ * Jika yang dicabut adalah users.id utama (legacy Discord/WA), melepas auth_user_id agar
+ * akun lama tetap utuh untuk pemilik aslinya dan memindahkan sesi Web ke user_<uuid>.
+ */
+async function unlinkChannelFromAuthUser({ authUserId, canonicalUserId, channelType, externalId = null }) {
+    const ch = String(channelType || '').toUpperCase();
+    if (!['DISCORD', 'WHATSAPP'].includes(ch)) {
+        const err = new Error('Hanya penautan DISCORD atau WHATSAPP yang dapat dicabut.');
+        err.statusCode = 400;
+        err.code = 'VALIDATION_ERROR';
+        throw err;
+    }
+
+    const cleanExternalId = externalId ? normalizeExternalId(ch, externalId) : null;
+    const client = await db.getClient();
+
+    try {
+        await client.query('BEGIN');
+
+        let delRes;
+        if (cleanExternalId) {
+            delRes = await client.query(
+                `DELETE FROM user_channels
+                 WHERE user_id = $1 AND channel_type = $2 AND external_user_id = $3
+                 RETURNING external_user_id;`,
+                [canonicalUserId, ch, cleanExternalId]
+            );
+        } else {
+            delRes = await client.query(
+                `DELETE FROM user_channels
+                 WHERE user_id = $1 AND channel_type = $2
+                 RETURNING external_user_id;`,
+                [canonicalUserId, ch]
+            );
+        }
+
+        const removedIds = delRes.rows.map((r) => r.external_user_id);
+        const isPrimaryLegacyRow =
+            (ch === 'DISCORD' && removedIds.includes(String(canonicalUserId))) ||
+            (ch === 'WHATSAPP' && removedIds.includes(String(canonicalUserId).replace(/^wa_/, '')));
+
+        if (removedIds.length === 0) {
+            await client.query('ROLLBACK');
+            const err = new Error(`Tidak ditemukan penautan ${ch} aktif pada akun Anda.`);
+            err.statusCode = 404;
+            err.code = 'CHANNEL_NOT_LINKED';
+            throw err;
+        }
+
+        let newCanonicalUserId = canonicalUserId;
+        let detachedLegacyAccount = false;
+
+        if (isPrimaryLegacyRow && authUserId && /^[0-9a-f-]{36}$/i.test(String(authUserId))) {
+            // Lepas auth_user_id dari baris legacy agar pemilik asli Discord/WA bisa menautkannya ke akun Web lain
+            await client.query(
+                `UPDATE users SET auth_user_id = NULL, updated_at = NOW() WHERE id = $1;`,
+                [canonicalUserId]
+            );
+
+            newCanonicalUserId = `user_${String(authUserId).replace(/-/g, '').substring(0, 16)}`;
+            await client.query(
+                `INSERT INTO users (id, discord_user_id, auth_user_id, display_name, role, status, created_at, updated_at)
+                 VALUES ($1, $1, $2, 'Web User', 'USER', 'ACTIVE', NOW(), NOW())
+                 ON CONFLICT (id) DO UPDATE SET auth_user_id = EXCLUDED.auth_user_id, updated_at = NOW();`,
+                [newCanonicalUserId, authUserId]
+            );
+            await client.query(
+                `INSERT INTO user_channels (user_id, channel_type, external_user_id, display_name, is_primary, status, created_at, updated_at)
+                 VALUES ($1, 'WEB', $2, 'Web User', TRUE, 'ACTIVE', NOW(), NOW())
+                 ON CONFLICT (channel_type, external_user_id)
+                 DO UPDATE SET user_id = EXCLUDED.user_id, status = 'ACTIVE', updated_at = NOW();`,
+                [newCanonicalUserId, authUserId]
+            );
+            detachedLegacyAccount = true;
+        }
+
+        await client.query('COMMIT');
+        return {
+            channelType: ch,
+            removedExternalIds: removedIds,
+            canonicalUserId: newCanonicalUserId,
+            detachedLegacyAccount,
+        };
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+}
+
 module.exports = {
     normalizeExternalId,
     validateExternalId,
@@ -634,4 +767,5 @@ module.exports = {
     requestOutboundLinkOtp,
     verifyOutboundLinkOtp,
     getLinkedChannelsForUser,
+    unlinkChannelFromAuthUser,
 };

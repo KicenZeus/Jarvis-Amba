@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Clock,
   Wallet,
+  Unlink,
 } from 'lucide-react';
 import { api } from '../api';
 import PersonalityTab from './PersonalityTab';
@@ -74,6 +75,7 @@ export default function SettingsTab({ user, onRefresh, onAccountLinked }) {
   const [inboundCommand, setInboundCommand] = useState('');
   const [inboundExpiresAt, setInboundExpiresAt] = useState(null);
   const [inboundBusy, setInboundBusy] = useState(false);
+  const [unlinkingKey, setUnlinkingKey] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
 
   // Notifications & Auto-capture state
@@ -214,6 +216,37 @@ export default function SettingsTab({ user, onRefresh, onAccountLinked }) {
       setInboundBusy(false);
     }
   };
+
+  const handleUnlinkChannel = async (channelType, externalId) => {
+    const label = externalId ? `${channelType} (${externalId})` : channelType;
+    if (!window.confirm(`Cabut penautan ${label} dari akun Web ini?`)) return;
+    const key = `${channelType}-${externalId || 'all'}`;
+    setUnlinkingKey(key);
+    setFeedback(null);
+    try {
+      const res = await api.unlinkChannel(channelType, externalId);
+      setOtpRequested(false);
+      setInboundCode('');
+      setInboundCommand('');
+      await loadLinkedChannels();
+      if (onAccountLinked) await onAccountLinked();
+      if (onRefresh) await onRefresh();
+      showFeedback('success', res.message || `Penautan ${label} berhasil dicabut.`);
+    } catch (err) {
+      showFeedback('error', err.message || 'Gagal mencabut penautan kanal.');
+    } finally {
+      setUnlinkingKey('');
+    }
+  };
+
+  const linkedDiscord = linkedChannels.find((c) => c.channel_type === 'DISCORD');
+  const linkedWhatsapp = linkedChannels.find((c) => c.channel_type === 'WHATSAPP');
+  const isOtpChannelLinked =
+    (otpChannel === 'DISCORD' && Boolean(linkedDiscord)) ||
+    (otpChannel === 'WHATSAPP' && Boolean(linkedWhatsapp));
+  const isInboundChannelLinked =
+    (inboundChannel === 'DISCORD' && Boolean(linkedDiscord)) ||
+    (inboundChannel === 'WHATSAPP' && Boolean(linkedWhatsapp));
 
   const isChannelEnabled = (eventType, channelType) => {
     const found = notifPrefs.find(
@@ -391,29 +424,48 @@ export default function SettingsTab({ user, onRefresh, onAccountLinked }) {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {linkedChannels.map((ch) => (
-                    <div
-                      key={`${ch.channel_type}-${ch.external_id}`}
-                      className="flex items-center justify-between p-3 rounded-xl bg-slate-950/70 border border-slate-800"
-                    >
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400">
-                          {ch.channel_type === 'DISCORD' ? (
-                            <Hash className="w-4 h-4" />
-                          ) : (
-                            <MessageCircle className="w-4 h-4" />
-                          )}
+                  {linkedChannels.map((ch) => {
+                    const extId = ch.external_user_id || ch.external_id;
+                    const canUnlink = ch.channel_type === 'DISCORD' || ch.channel_type === 'WHATSAPP';
+                    const key = `${ch.channel_type}-${extId || 'all'}`;
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400 shrink-0">
+                            {ch.channel_type === 'DISCORD' ? (
+                              <Hash className="w-4 h-4" />
+                            ) : (
+                              <MessageCircle className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-white flex items-center gap-2">
+                              <span>{ch.channel_type}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                                Terverifikasi
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-400 font-mono truncate">{extId}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="text-sm font-medium text-white">{ch.channel_type}</div>
-                          <div className="text-xs text-slate-400 font-mono">{ch.external_id}</div>
-                        </div>
+                        {canUnlink && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnlinkChannel(ch.channel_type, extId)}
+                            disabled={unlinkingKey === key}
+                            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-medium transition-colors disabled:opacity-50"
+                            title={`Cabut penautan ${ch.channel_type}`}
+                          >
+                            <Unlink className="w-3.5 h-3.5" />
+                            {unlinkingKey === key ? 'Mencabut...' : 'Cabut'}
+                          </button>
+                        )}
                       </div>
-                      <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-                        Terverifikasi
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -469,25 +521,37 @@ export default function SettingsTab({ user, onRefresh, onAccountLinked }) {
                       ? 'Discord User ID (17-20 digit angka)'
                       : 'Nomor WhatsApp (misal 0812xxx atau 62812xxx)'}
                   </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={externalIdInput}
-                      onChange={(e) => setExternalIdInput(e.target.value)}
-                      placeholder={
-                        otpChannel === 'DISCORD' ? 'Contoh: 528917462819340288' : 'Contoh: 081234567890'
-                      }
-                      className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                    />
-                    <button
-                      type="submit"
-                      disabled={otpBusy}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium transition-colors"
-                    >
-                      <Send className="w-4 h-4" />
-                      {otpBusy && !otpRequested ? 'Mengirim...' : 'Kirim OTP'}
-                    </button>
-                  </div>
+                  {isOtpChannelLinked ? (
+                    <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                      Akun {otpChannel} Anda sudah tertaut dengan{' '}
+                      <span className="font-mono font-semibold">
+                        {(otpChannel === 'DISCORD'
+                          ? linkedDiscord?.external_user_id || linkedDiscord?.external_id
+                          : linkedWhatsapp?.external_user_id || linkedWhatsapp?.external_id) || '-'}
+                      </span>
+                      . Klik <strong>Cabut</strong> di atas terlebih dahulu jika ingin menautkan akun {otpChannel} lain.
+                    </div>
+                  ) : (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={externalIdInput}
+                        onChange={(e) => setExternalIdInput(e.target.value)}
+                        placeholder={
+                          otpChannel === 'DISCORD' ? 'Contoh: 528917462819340288' : 'Contoh: 081234567890'
+                        }
+                        className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                      />
+                      <button
+                        type="submit"
+                        disabled={otpBusy}
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-medium transition-colors"
+                      >
+                        <Send className="w-4 h-4" />
+                        {otpBusy && !otpRequested ? 'Mengirim...' : 'Kirim OTP'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </form>
 
@@ -567,14 +631,20 @@ export default function SettingsTab({ user, onRefresh, onAccountLinked }) {
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleGenerateInboundCode}
-                  disabled={inboundBusy}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm font-medium transition-colors"
-                >
-                  {inboundBusy ? 'Membuat Kode...' : `Buat Kode !link untuk ${inboundChannel}`}
-                </button>
+                {isInboundChannelLinked ? (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                    Akun {inboundChannel} sudah tertaut. Cabut penautan {inboundChannel} di atas terlebih dahulu untuk membuat kode baru.
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleGenerateInboundCode}
+                    disabled={inboundBusy}
+                    className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-sm font-medium transition-colors"
+                  >
+                    {inboundBusy ? 'Membuat Kode...' : `Buat Kode !link untuk ${inboundChannel}`}
+                  </button>
+                )}
 
                 {inboundCode && (
                   <div className="p-4 rounded-xl bg-slate-950 border border-indigo-500/30 space-y-2">
