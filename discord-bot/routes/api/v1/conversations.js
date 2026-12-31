@@ -389,10 +389,11 @@ router.post('/chat', authenticateJwt, async (req, res) => {
             ? `web_room_${activeRoom.id}`
             : `${normalizedChannel.toLowerCase()}_${req.user.id}`;
 
-        // 4. Panggil Direct Gemini AI dengan token usage & tool metadata
+        // 4. Panggil Direct Gemini AI dengan token usage, toolTrace & workspace artifacts
         const aiResult = await generateDirectGeminiReplyWithMeta({
             userMessage: cleanMessage,
             userId: req.user.id,
+            roomId: activeRoom?.id || null,
             channelId: effectiveChannelId,
             channelType: normalizedChannel === 'ANDROID_APP' ? 'ANDROID' : normalizedChannel,
             userName: userDisplayName,
@@ -450,6 +451,8 @@ router.post('/chat', authenticateJwt, async (req, res) => {
                         mode: normMode,
                         responseDepth: effectiveDepth,
                         toolSuccess: aiResult.toolSuccess,
+                        toolTrace: aiResult.toolTrace || [],
+                        artifacts: aiResult.artifacts || [],
                     }),
                 ]
             );
@@ -471,6 +474,8 @@ router.post('/chat', authenticateJwt, async (req, res) => {
             room: activeRoom,
             message: savedConversation,
             tool: aiResult.toolName ? { name: aiResult.toolName, success: aiResult.toolSuccess } : null,
+            toolTrace: aiResult.toolTrace || [],
+            artifacts: aiResult.artifacts || [],
             usage: aiResult.usage,
             model: aiResult.model,
             quota: latestQuota,

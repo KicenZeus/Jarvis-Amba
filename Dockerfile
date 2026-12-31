@@ -26,18 +26,29 @@ RUN npm run build
 # ==============================================================================
 FROM node:22-bookworm-slim
 
-# Install dependencies sistem (ffmpeg untuk audio streaming, python3 & curl untuk yt-dlp)
+# Install dependencies sistem (ffmpeg untuk audio streaming, python3 + venv DS, curl untuk yt-dlp)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     ca-certificates \
     tzdata \
     python3 \
+    python3-venv \
+    python3-pip \
     curl \
     && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
     && chmod a+rx /usr/local/bin/yt-dlp \
     && rm -rf /var/lib/apt/lists/*
 
 ENV TZ=Asia/Jakarta
+
+# Setup isolated Python Data Science & AI virtualenv
+COPY discord-bot/python_worker/requirements.txt /tmp/ds-requirements.txt
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir -r /tmp/ds-requirements.txt \
+    && rm -f /tmp/ds-requirements.txt
+
+ENV PATH="/opt/venv/bin:$PATH"
+ENV PYTHON_BIN="/opt/venv/bin/python3"
 
 WORKDIR /app
 
@@ -51,8 +62,8 @@ COPY discord-bot/ ./
 # Salin hasil build Web Dashboard ke ./web/dist (disajikan oleh Express 5 di app.js)
 COPY --from=web-builder /build/web/dist ./web/dist
 
-# Buat folder temp_audio jika belum ada
-RUN mkdir -p temp_audio
+# Buat folder temp_audio dan workspaces jika belum ada
+RUN mkdir -p temp_audio workspaces
 
 EXPOSE 5001
 

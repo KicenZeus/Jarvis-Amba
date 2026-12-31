@@ -30,11 +30,75 @@ import {
   Infinity as InfinityIcon,
   MoreHorizontal,
   ArrowUp,
+  Paperclip,
+  FolderOpen,
+  FileSpreadsheet,
+  BarChart3,
+  Cpu,
+  Globe,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { api } from '../api';
 import MarkdownRenderer from './MarkdownRenderer';
 
+function WorkspaceChartPreview({ fileId, filename, onDownload }) {
+  const [imgUrl, setImgUrl] = useState(null);
+  const [err, setErr] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let objUrl = null;
+    api
+      .fetchWorkspaceFileBlob(fileId, true)
+      .then((blob) => {
+        if (!active) return;
+        objUrl = URL.createObjectURL(blob);
+        setImgUrl(objUrl);
+      })
+      .catch(() => {
+        if (active) setErr(true);
+      });
+    return () => {
+      active = false;
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, [fileId]);
+
+  if (err) return null;
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950/90 overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/80 text-xs">
+        <span className="inline-flex items-center gap-1.5 text-indigo-300 font-medium truncate">
+          <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">{filename}</span>
+        </span>
+        <button
+          type="button"
+          onClick={() => onDownload(fileId, filename)}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] shrink-0"
+        >
+          <Download className="w-3 h-3" />
+          Unduh PNG
+        </button>
+      </div>
+      {imgUrl ? (
+        <img src={imgUrl} alt={filename} className="w-full max-h-[420px] object-contain bg-slate-950" />
+      ) : (
+        <div className="h-36 flex items-center justify-center text-xs text-slate-500 animate-pulse">
+          Memuat grafik visualisasi...
+        </div>
+      )}
+    </div>
+  );
+}
+
 const SLASH_COMMANDS = [
+  { cmd: '/cari', label: 'Cari info / dataset di internet', template: 'Cari di internet tentang ', icon: Globe },
+  { cmd: '/dataset', label: 'Unduh & inspeksi dataset dari URL', template: 'Unduh dan inspeksi dataset dari URL ini: ', icon: FileSpreadsheet },
+  { cmd: '/bersihkan', label: 'Bersihkan dataset di workspace', template: 'Inspeksi lalu bersihkan dataset yang ada di workspace room ini', icon: Sparkles },
+  { cmd: '/eda', label: 'EDA, statistik lanjut & grafik', template: 'Lakukan EDA lengkap, uji statistik korelasi, dan buatkan grafik visualisasi dari dataset di workspace', icon: BarChart3 },
+  { cmd: '/modelai', label: 'Latih model AI (ML Pipeline)', template: 'Buatkan dan latih model AI terbaik untuk memprediksi kolom  pada dataset di workspace', icon: Cpu },
   { cmd: '/keuangan', label: 'Cek / catat keuangan', template: 'Rekap pengeluaran gw hari ini dan bulan ini dong', icon: Wallet },
   { cmd: '/tugas', label: 'Lihat daftar tugas aktif', template: 'Tampilkan semua daftar tugas gw yang masih pending', icon: CheckSquare },
   { cmd: '/jadwal', label: 'Cek agenda & jadwal', template: 'Apa saja jadwal dan agenda gw hari ini sampai besok?', icon: Calendar },
@@ -46,19 +110,21 @@ const SLASH_COMMANDS = [
 ];
 
 const QUICK_CHIPS = [
+  { label: 'Riset Internet', icon: Globe, prompt: 'Cari di internet link dataset publik (.csv) tentang ' },
+  { label: 'EDA & Grafik', icon: BarChart3, prompt: 'Inspeksi dataset di workspace, bersihkan data, lakukan EDA + uji statistik, dan buat grafik visualisasinya.' },
+  { label: 'Buat Model AI', icon: Cpu, prompt: 'Latih model AI terbaik dari dataset bersih di workspace, tampilkan metrik evaluasi dan simpan modelnya.' },
   { label: 'Keuangan', icon: Wallet, prompt: 'Rekap pengeluaran dan pemasukan gw bulan ini dong' },
   { label: 'Tugas', icon: CheckSquare, prompt: 'Cek daftar tugas gw yang masih aktif' },
   { label: 'Jadwal', icon: Calendar, prompt: 'Apa jadwal dan agenda gw hari ini?' },
-  { label: 'Pasang Alarm', icon: Bell, prompt: 'Ingatkan gw 15 menit lagi buat minum air putih' },
-  { label: 'Kode & Analisis', icon: Code2, prompt: 'Bantu analisis dan review arsitektur atau kode berikut: ' },
-  { label: 'Simpan Ide', icon: Brain, prompt: 'Catat ide penting ini ke catatan pribadi: ' },
 ];
 
 const PLUS_SHORTCUTS = [
+  { label: 'Riset & Unduh Dataset', prefix: 'Cari di internet dan unduh dataset CSV tentang ', icon: Globe },
+  { label: 'Bersihkan Dataset + EDA', prefix: 'Inspeksi, bersihkan missing/duplikat, lalu lakukan EDA & visualisasi dari file ', icon: BarChart3 },
+  { label: 'Latih Model AI (.joblib)', prefix: 'Latih model AI untuk memprediksi kolom  menggunakan dataset ', icon: Cpu },
   { label: 'Catat Pengeluaran', prefix: 'Catat pengeluaran Rp  untuk ', icon: Wallet },
   { label: 'Tambah Tugas Baru', prefix: 'Tambahkan tugas baru: ', icon: CheckSquare },
   { label: 'Pasang Pengingat', prefix: 'Ingatkan gw jam  untuk ', icon: Bell },
-  { label: 'Buat Jadwal Acara', prefix: 'Jadwalkan acara  pada hari  jam ', icon: Calendar },
 ];
 
 function getWibGreeting() {
@@ -145,15 +211,19 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [listening, setListening] = useState(false);
 
-  // Room action states
+  // Room action & Workspace states
   const [menuRoomId, setMenuRoomId] = useState(null);
   const [renamingRoomId, setRenamingRoomId] = useState(null);
   const [renameValue, setRenameValue] = useState('');
   const [copiedMsgId, setCopiedMsgId] = useState(null);
+  const [workspaceFiles, setWorkspaceFiles] = useState([]);
+  const [showWorkspaceDrawer, setShowWorkspaceDrawer] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
 
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
   const recognitionRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   const isPrivileged = ['OWNER', 'ADMIN'].includes(String(user?.role || '').toUpperCase());
   const displayName = user?.callsign || user?.displayName || user?.email?.split('@')[0] || 'Kawan';
@@ -177,12 +247,20 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
     }
   }, [searchQuery, showArchived]);
 
+  const loadWorkspaceFiles = useCallback(async (roomId = activeRoomId) => {
+    try {
+      const res = await api.listWorkspaceFiles(roomId);
+      setWorkspaceFiles(res.files || []);
+    } catch (_) {}
+  }, [activeRoomId]);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       loadRoomsAndQuota();
+      loadWorkspaceFiles(activeRoomId);
     }, 150);
     return () => clearTimeout(timer);
-  }, [loadRoomsAndQuota]);
+  }, [loadRoomsAndQuota, loadWorkspaceFiles, activeRoomId]);
 
   const openRoom = useCallback(async (roomId) => {
     if (!roomId) {
@@ -296,12 +374,17 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
         ai_reply: res.reply,
         total_tokens: res.usage?.totalTokens || 0,
         tool_name: res.tool?.name || null,
-        metadata: { toolSuccess: res.tool?.success },
+        metadata: {
+          toolSuccess: res.tool?.success,
+          toolTrace: res.toolTrace || [],
+          artifacts: res.artifacts || [],
+        },
         created_at: res.timestamp || new Date().toISOString(),
       };
 
       setMessages((prev) => prev.map((m) => (m.id === tempId ? savedMsg : m)));
       loadRoomsAndQuota();
+      loadWorkspaceFiles(res.room?.id || activeRoomId);
 
       if (res.tool?.success) {
         onDataMutated?.();
@@ -452,6 +535,64 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
     setTimeout(() => setCopiedMsgId(null), 1600);
   };
 
+  const handleDownloadWorkspaceFile = async (fileId, filename) => {
+    try {
+      const blob = await api.fetchWorkspaceFileBlob(fileId, false);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || 'file';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorBanner(err.message || 'Gagal mengunduh file workspace.');
+    }
+  };
+
+  const handleDeleteWorkspaceFile = async (fileId) => {
+    try {
+      await api.deleteWorkspaceFile(fileId);
+      await loadWorkspaceFiles(activeRoomId);
+    } catch (err) {
+      setErrorBanner(err.message || 'Gagal menghapus file workspace.');
+    }
+  };
+
+  const handleUploadDataset = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setUploadingFile(true);
+    setErrorBanner(null);
+    try {
+      let targetRoomId = activeRoomId;
+      if (!targetRoomId) {
+        const roomRes = await api.createChatRoom({
+          title: `Analisis: ${file.name}`,
+          mode: chatMode,
+          response_depth: responseDepth,
+        });
+        if (roomRes.room) {
+          targetRoomId = roomRes.room.id;
+          setActiveRoomId(roomRes.room.id);
+          setActiveRoom(roomRes.room);
+          loadRoomsAndQuota();
+        }
+      }
+      const upRes = await api.uploadWorkspaceFile(file, targetRoomId);
+      await loadWorkspaceFiles(targetRoomId);
+      setShowWorkspaceDrawer(true);
+      if (!inputText.trim() && upRes?.file?.filename) {
+        setInputText(`Inspeksi dataset "${upRes.file.filename}", bersihkan datanya jika perlu, lalu lakukan EDA & visualisasi.`);
+        textareaRef.current?.focus();
+      }
+    } catch (err) {
+      setErrorBanner(err.message || 'Gagal mengunggah dataset.');
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
   const isQuotaBlocked = Boolean(
     quota && !quota.isUnlimited && (quota.remainingTokens <= 0 || quota.remainingMessages <= 0)
   );
@@ -555,6 +696,25 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
               }`}
             >
               <Plus className="w-4 h-4" />
+            </button>
+
+            {/* Upload Dataset Button */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.tsv,.xlsx,.xls,.json,.parquet,.txt,.md"
+              onChange={handleUploadDataset}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploadingFile}
+              onClick={() => fileInputRef.current?.click()}
+              title="Upload Dataset (CSV, Excel, JSON, Parquet)"
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-800 bg-slate-950/70 text-slate-300 hover:text-white hover:border-indigo-500/50 text-[11px] font-medium transition-colors disabled:opacity-50"
+            >
+              <Paperclip className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="hidden sm:inline">{uploadingFile ? 'Uploading...' : 'Dataset'}</span>
             </button>
 
             {/* Chat / Tools Segmented Pill */}
@@ -924,6 +1084,25 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowWorkspaceDrawer((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs transition-colors ${
+                showWorkspaceDrawer
+                  ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-800 text-slate-300'
+              }`}
+              title="Lihat File Dataset, Grafik & Model AI di Workspace"
+            >
+              <FolderOpen className="w-3.5 h-3.5 text-indigo-400" />
+              <span className="hidden sm:inline">Workspace</span>
+              {workspaceFiles.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-indigo-500/20 text-indigo-300 text-[10px] font-semibold">
+                  {workspaceFiles.length}
+                </span>
+              )}
+            </button>
+
             {quota && (
               <button
                 type="button"
@@ -973,6 +1152,73 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
             <button type="button" onClick={() => setErrorBanner(null)} className="text-rose-300 hover:text-white">
               <X className="w-4 h-4" />
             </button>
+          </div>
+        )}
+
+        {/* Collapsible Workspace Files Panel */}
+        {showWorkspaceDrawer && (
+          <div className="mx-4 mt-3 p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-semibold text-white flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-indigo-400" />
+                <span>File Workspace ({workspaceFiles.length})</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-[11px] px-2.5 py-1 rounded-lg bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 hover:bg-indigo-600/30"
+                >
+                  + Upload Dataset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowWorkspaceDrawer(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            {workspaceFiles.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Belum ada dataset, grafik, atau model AI di room ini. Upload dataset atau minta Jarvis mengunduhnya dari internet.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-44 overflow-y-auto">
+                {workspaceFiles.map((wf) => (
+                  <div
+                    key={wf.id}
+                    className="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-950 border border-slate-800 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-200 truncate">{wf.filename}</div>
+                      <div className="text-[10px] text-slate-500">
+                        {wf.category} · {Math.max(1, Math.round((wf.size_bytes || 0) / 1024))} KB · {wf.storage_provider}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadWorkspaceFile(wf.id, wf.filename)}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+                        title="Unduh"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteWorkspaceFile(wf.id)}
+                        className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400"
+                        title="Hapus"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1068,16 +1314,67 @@ export default function ChatTab({ user, onDataMutated, onNavigate }) {
                               <Bot className="w-4 h-4 text-white" />
                             </div>
                             <div className="flex-1 min-w-0 space-y-2">
-                              {m.tool_name && (
-                                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
-                                  <Wrench className="w-3 h-3" />
-                                  <span>Aksi dieksekusi: {m.tool_name}</span>
+                              {Array.isArray(m.metadata?.toolTrace) && m.metadata.toolTrace.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {m.metadata.toolTrace.map((tr, idx) => (
+                                    <span
+                                      key={`${tr.name}-${idx}`}
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                        tr.success
+                                          ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                          : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                                      }`}
+                                    >
+                                      <Wrench className="w-3 h-3" />
+                                      <span>{tr.name}</span>
+                                    </span>
+                                  ))}
                                 </div>
+                              ) : (
+                                m.tool_name && (
+                                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
+                                    <Wrench className="w-3 h-3" />
+                                    <span>Aksi dieksekusi: {m.tool_name}</span>
+                                  </div>
+                                )
                               )}
 
                               <div className="bg-slate-900/50 border border-slate-800/80 rounded-2xl rounded-tl-sm px-4 py-3">
                                 <MarkdownRenderer content={m.ai_reply} />
                               </div>
+
+                              {Array.isArray(m.metadata?.artifacts) && m.metadata.artifacts.length > 0 && (
+                                <div className="space-y-2.5 pt-1">
+                                  {m.metadata.artifacts
+                                    .filter((art) => art.file_id && (art.category === 'chart' || String(art.filename || '').toLowerCase().endsWith('.png')))
+                                    .map((art) => (
+                                      <WorkspaceChartPreview
+                                        key={`chart-${art.file_id}`}
+                                        fileId={art.file_id}
+                                        filename={art.filename}
+                                        onDownload={handleDownloadWorkspaceFile}
+                                      />
+                                    ))}
+                                  <div className="flex flex-wrap gap-2">
+                                    {m.metadata.artifacts
+                                      .filter((art) => art.file_id && art.category !== 'chart' && !String(art.filename || '').toLowerCase().endsWith('.png'))
+                                      .map((art) => (
+                                        <button
+                                          key={`file-${art.file_id}`}
+                                          type="button"
+                                          onClick={() => handleDownloadWorkspaceFile(art.file_id, art.filename)}
+                                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs text-slate-200 transition-colors"
+                                        >
+                                          <Download className="w-3.5 h-3.5 text-indigo-400" />
+                                          <span className="font-mono">{art.filename}</span>
+                                          <span className="text-[10px] text-slate-400">
+                                            ({art.category}, {Math.max(1, Math.round((art.size_bytes || 0) / 1024))} KB)
+                                          </span>
+                                        </button>
+                                      ))}
+                                  </div>
+                                </div>
+                              )}
 
                               <div className="flex items-center gap-3 px-1 text-[11px] text-slate-500 opacity-80 group-hover:opacity-100 transition-opacity">
                                 <span>

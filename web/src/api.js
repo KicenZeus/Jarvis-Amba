@@ -192,6 +192,42 @@ export const api = {
     body: JSON.stringify(payload),
   }),
 
+  // Workspace Files & Data Science Artifacts
+  getWorkspaceStatus: () => request('/workspace/status'),
+  listWorkspaceFiles: (roomId = null) =>
+    request(`/workspace/files${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`),
+  uploadWorkspaceFile: async (file, roomId = null) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (roomId) formData.append('room_id', roomId);
+    const headers = {};
+    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+    const response = await fetch(`${BASE_URL}/workspace/upload`, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || json.success === false) {
+      throw new Error(json.error?.message || json.message || `Upload failed (HTTP ${response.status})`);
+    }
+    return json.data !== undefined ? json.data : json;
+  },
+  fetchWorkspaceFileBlob: async (fileId, inline = false) => {
+    const headers = {};
+    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
+    const response = await fetch(
+      `${BASE_URL}/workspace/files/${encodeURIComponent(fileId)}/download${inline ? '?inline=1' : ''}`,
+      { method: 'GET', headers }
+    );
+    if (!response.ok) {
+      throw new Error(`Gagal mengunduh file (HTTP ${response.status})`);
+    }
+    return response.blob();
+  },
+  deleteWorkspaceFile: (fileId) =>
+    request(`/workspace/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' }),
+
   // Admin / Owner Quota Control
   getAdminQuotas: () => request('/conversations/admin/quotas'),
   updateUserQuota: (userId, data) => request(`/conversations/admin/quotas/${userId}`, {

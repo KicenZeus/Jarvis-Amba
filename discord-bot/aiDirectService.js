@@ -19,6 +19,12 @@ const {
     resolveUserPersonality,
     buildPersonalitySystemInstruction,
 } = require('./personalityService');
+const storageService = require('./storageService');
+const {
+    DATA_AGENT_TOOLS_DECLARATIONS,
+    AGENT_TOOL_NAMES,
+    executeAgentTool,
+} = require('./agentToolEngine');
 
 /**
  * Parsing waktu fleksibel (ISO string, HH:mm, atau relatif) ke objek Date (Akurat WIB UTC+7)
@@ -497,6 +503,7 @@ function resolveMaxOutputTokens(depth = 'NORMAL') {
 async function generateDirectGeminiReplyWithMeta({
     userMessage,
     userId = null,
+    roomId = null,
     channelId = null,
     channelType = null,
     userName = 'Kawan',
@@ -590,6 +597,17 @@ async function generateDirectGeminiReplyWithMeta({
             memories.map((m, i) => `${i + 1}. [${m.type || m.category || 'INFO'}] ${m.key ? `${m.key}: ` : ''}${m.value || m.fact || m.content}`).join('\n');
     }
 
+    let workspaceBlock = '';
+    if (roomId || effectiveUserId) {
+        try {
+            const wsFiles = await storageService.listWorkspaceFiles(effectiveUserId, roomId);
+            if (wsFiles.length > 0) {
+                workspaceBlock = '\n\n[File Aktif di Workspace Room Ini]:\n' +
+                    wsFiles.slice(0, 12).map((f) => `- ${f.filename} (${f.category}, ${Math.round((f.size_bytes || 0) / 1024)} KB)`).join('\n');
+            }
+        } catch (_) {}
+    }
+
     const now = new Date();
     const nowWIBStr = new Intl.DateTimeFormat('id-ID', {
         timeZone: 'Asia/Jakarta',
@@ -607,7 +625,7 @@ async function generateDirectGeminiReplyWithMeta({
 Kamu melayani pengguna bernama "${preferredGreeting}" (Role: ${userRole}).
 
 ${personalityBlock}
-${memoryBlock}
+${memoryBlock}${workspaceBlock}
 
 WAKTU ACUAN SAAT INI:
 Sekarang adalah: ${nowWIBStr} (Asia/Jakarta, UTC+7).
@@ -676,7 +694,20 @@ ATURAN PENGGUNAAN TOOLS (FUNGSI):
    - Jika pengguna menghapus catatan:
      Panggil tool \`delete_note\`!
 
-8. Jika pengguna hanya menyapa, mengobrol, bercanda, atau bertanya hal umum tanpa instruksi data:
+8. INTERNET RESEARCH, DATASET, DATA CLEANING, EDA & MODEL AI (AGENT TOOLS):
+   - Jika pengguna meminta mencari informasi/data terkini atau tautan dataset dari internet:
+     Panggil tool \`web_search\` (dan jika perlu baca isi halaman URL, panggil \`fetch_webpage\`).
+   - Jika pengguna meminta mengunduh dataset dari URL:
+     Panggil tool \`download_dataset\`.
+   - Jika pengguna mengunggah atau meminta membaca/mengedit/membersihkan dataset di workspace:
+     Gunakan \`list_workspace_files\`, \`inspect_dataset\`, \`edit_workspace_file\`, dan \`clean_dataset\`. Selalu inspeksi dulu dengan \`inspect_dataset\` sebelum membersihkan atau melatih model agar nama kolom akurat!
+   - Jika pengguna meminta EDA, statistik deskriptif/uji hipotesis lanjut (t-test, ANOVA, Chi-Square, korelasi, Shapiro-Wilk, OLS, VIF), atau grafik visualisasi:
+     Panggil \`run_eda_and_stats\` dan \`generate_chart\` (bisa berantai dalam beberapa langkah).
+   - Jika pengguna meminta membuat/melatih model Machine Learning / AI (klasifikasi, regresi, clustering) atau memprediksi data baru:
+     Panggil \`train_ai_model\` (disarankan memakai dataset hasil cleaning) dan \`predict_with_model\`.
+   - Jangan pernah mengeklaim hasil statistik, akurasi model, atau grafik dibuat jika tool terkait belum selesai mengembalikan \`success: true\`.
+
+9. Jika pengguna hanya menyapa, mengobrol, bercanda, atau bertanya hal umum tanpa instruksi data:
    Jawablah secara ramah, santai, dan asyik tanpa memanggil tools.
 
 Gaya Bahasa:
@@ -713,59 +744,38 @@ Gaya Bahasa:
     ];
 
     const maxOutputTokens = resolveMaxOutputTokens(responseDepth);
+    const ALL_TOOLS_DECLARATIONS = [...TOOLS_DECLARATIONS, ...DATA_AGENT_TOOLS_DECLARATIONS];
+    const MAX_TOOL_STEPS = 8;
 
-    // STEP 1: Panggil Gemini dengan Tool Declarations (jika enableTools aktif)
-    const initialRequestBody = {
-        system_instruction: {
-            parts: [{ text: systemInstruction }],
-        },
-        contents: baseContents,
-        ...(enableTools ? { tools: [{ function_declarations: TOOLS_DECLARATIONS }] } : {}),
-        generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens,
-        },
-    };
-
-    let res1;
-    for (let attempt = 0; attempt < 3; attempt++) {
-        res1 = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(initialRequestBody),
-            signal: AbortSignal.timeout(20000),
-        });
-        if (res1.status === 429 && attempt < 2) {
-            console.warn(`⚠️ [Direct Gemini] Rate limited (429). Retrying attempt ${attempt + 1} after delay...`);
-            await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
-            continue;
+    async function callGeminiWithRetry(requestBody, timeoutMs = 45000) {
+        let res;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(requestBody),
+                signal: AbortSignal.timeout(timeoutMs),
+            });
+            if (res.status === 429 && attempt < 2) {
+                console.warn(`⚠️ [Direct Gemini] Rate limited (429). Retrying attempt ${attempt + 1} after delay...`);
+                await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
+                continue;
+            }
+            break;
         }
-        break;
+        if (!res.ok) {
+            const errJson = await res.json().catch(() => null);
+            throw new Error(errJson?.error?.message || `Gemini API returned HTTP ${res.status}`);
+        }
+        return res.json();
     }
 
-    if (!res1.ok) {
-        const errJson = await res1.json().catch(() => null);
-        throw new Error(errJson?.error?.message || `Gemini API returned HTTP ${res1.status}`);
-    }
-
-    const data1 = await res1.json();
-    const candidate = data1.candidates?.[0];
-    const firstPart = candidate?.content?.parts?.[0];
-    const usage1 = extractUsageMetadata(data1, systemInstruction + userMessage, firstPart?.text || JSON.stringify(firstPart?.functionCall || {}));
-    const modelName = 'gemini-flash-lite-latest';
-
-    // Jika Gemini memilih memanggil fungsi/tool
-    if (firstPart && firstPart.functionCall) {
-        const call = firstPart.functionCall;
-        const fnName = call.name;
-        const args = call.args || {};
+    async function executePersonalTool(fnName, args) {
         let toolResponse = { success: false };
-
-        try {
-            // ==========================================
-            // 1. KEUANGAN (FINANCIAL TRANSACTIONS)
-            // ==========================================
-            if (fnName === 'record_transaction') {
+        // ==========================================
+        // 1. KEUANGAN (FINANCIAL TRANSACTIONS)
+        // ==========================================
+        if (fnName === 'record_transaction') {
                 const kind = (args.kind || 'expense').toLowerCase();
                 const amount = Math.abs(parseFloat(args.amount) || 0);
                 if (amount <= 0) throw new Error('Nominal transaksi harus lebih dari 0.');
@@ -1348,84 +1358,126 @@ Gaya Bahasa:
                     toolResponse = { success: false, error: 'Catatan tidak ditemukan.' };
                 }
             }
-        } catch (toolErr) {
-            console.error(`❌ [Direct Gemini] Gagal eksekusi tool ${fnName}:`, toolErr.message);
-            toolResponse = { success: false, error: toolErr.message };
-        }
+        return toolResponse;
+    }
 
-        // STEP 2: Kirim hasil eksekusi kembali ke Gemini untuk merumuskan balasan konfirmasi
-        const step2RequestBody = {
-            system_instruction: {
-                parts: [{ text: systemInstruction }],
-            },
-            contents: [
-                ...baseContents,
-                {
-                    role: 'model',
-                    parts: [firstPart],
-                },
-                {
-                    role: 'user',
-                    parts: [
-                        {
-                            functionResponse: {
-                                name: fnName,
-                                response: toolResponse,
-                            },
-                        },
-                    ],
-                },
-            ],
-            tools: [{ function_declarations: TOOLS_DECLARATIONS }],
+    const modelName = 'gemini-flash-lite-latest';
+    const conversationContents = [...baseContents];
+    const totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    const toolTrace = [];
+    const collectedArtifacts = [];
+    const seenArtifactKeys = new Set();
+    let lastFnName = null;
+    let lastToolResponse = null;
+
+    // Multi-Step ReAct Loop: mendukung pemanggilan tool berantai hingga MAX_TOOL_STEPS langkah
+    for (let step = 0; step < MAX_TOOL_STEPS; step++) {
+        const allowToolsThisStep = enableTools && step < MAX_TOOL_STEPS - 1;
+        const reqBody = {
+            system_instruction: { parts: [{ text: systemInstruction }] },
+            contents: conversationContents,
+            ...(allowToolsThisStep ? { tools: [{ function_declarations: ALL_TOOLS_DECLARATIONS }] } : {}),
             generationConfig: {
                 temperature: 0.7,
                 maxOutputTokens,
             },
         };
 
-        let res2;
-        for (let attempt = 0; attempt < 3; attempt++) {
-            res2 = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(step2RequestBody),
-                signal: AbortSignal.timeout(20000),
-            });
-            if (res2.status === 429 && attempt < 2) {
-                console.warn(`⚠️ [Direct Gemini] Rate limited on step 2 (429). Retrying attempt ${attempt + 1} after delay...`);
-                await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
-                continue;
+        const stepData = await callGeminiWithRetry(reqBody, 45000);
+        const stepCand = stepData.candidates?.[0];
+        const parts = stepCand?.content?.parts || [];
+        const stepUsage = extractUsageMetadata(
+            stepData,
+            step === 0 ? systemInstruction + userMessage : 'tool_step',
+            JSON.stringify(parts)
+        );
+        totalUsage.promptTokens += stepUsage.promptTokens;
+        totalUsage.completionTokens += stepUsage.completionTokens;
+        totalUsage.totalTokens += stepUsage.totalTokens;
+
+        const fnCalls = parts.filter((p) => p && p.functionCall);
+        if (fnCalls.length === 0) {
+            const textReply = parts.map((p) => p.text || '').join('\n').trim();
+            if (textReply) {
+                return {
+                    reply: textReply,
+                    usage: totalUsage,
+                    model: modelName,
+                    toolName: lastFnName,
+                    toolSuccess: lastToolResponse ? Boolean(lastToolResponse.success) : null,
+                    toolData: lastToolResponse,
+                    toolTrace,
+                    artifacts: collectedArtifacts,
+                };
             }
             break;
         }
 
-        let usage2 = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
-        if (res2.ok) {
-            const data2 = await res2.json();
-            const finalReply = data2.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-            usage2 = extractUsageMetadata(data2, JSON.stringify(toolResponse), finalReply || '');
-            if (finalReply) {
-                return {
-                    reply: finalReply,
-                    usage: {
-                        promptTokens: usage1.promptTokens + usage2.promptTokens,
-                        completionTokens: usage1.completionTokens + usage2.completionTokens,
-                        totalTokens: usage1.totalTokens + usage2.totalTokens,
-                    },
-                    model: modelName,
-                    toolName: fnName,
-                    toolSuccess: Boolean(toolResponse?.success),
-                    toolData: toolResponse,
-                };
+        // Catat turn model dengan functionCall-nya
+        conversationContents.push({ role: 'model', parts });
+        const functionResponseParts = [];
+
+        for (const callPart of fnCalls) {
+            const call = callPart.functionCall;
+            const fnName = call.name;
+            const args = call.args || {};
+            lastFnName = fnName;
+            let toolResponse = { success: false };
+
+            try {
+                if (AGENT_TOOL_NAMES.has(fnName)) {
+                    const agentRes = await executeAgentTool(fnName, args, {
+                        userId: effectiveUserId,
+                        roomId,
+                        userRole,
+                    });
+                    toolResponse = agentRes.response || { success: true };
+                    if (Array.isArray(agentRes.artifacts)) {
+                        for (const art of agentRes.artifacts) {
+                            const key = `${art.file_id || ''}:${art.filename}`;
+                            if (!seenArtifactKeys.has(key)) {
+                                seenArtifactKeys.add(key);
+                                collectedArtifacts.push(art);
+                            }
+                        }
+                    }
+                    if (agentRes.extraUsage) {
+                        totalUsage.promptTokens += agentRes.extraUsage.promptTokens || 0;
+                        totalUsage.completionTokens += agentRes.extraUsage.completionTokens || 0;
+                        totalUsage.totalTokens += agentRes.extraUsage.totalTokens || 0;
+                    }
+                } else {
+                    toolResponse = await executePersonalTool(fnName, args);
+                }
+            } catch (toolErr) {
+                console.error(`❌ [Direct Gemini] Gagal eksekusi tool ${fnName}:`, toolErr.message);
+                toolResponse = { success: false, error: toolErr.message };
             }
+
+            lastToolResponse = toolResponse;
+            toolTrace.push({
+                name: fnName,
+                success: Boolean(toolResponse?.success),
+            });
+
+            functionResponseParts.push({
+                functionResponse: {
+                    name: fnName,
+                    response: toolResponse,
+                },
+            });
         }
 
-        const totalUsage = {
-            promptTokens: usage1.promptTokens + usage2.promptTokens,
-            completionTokens: usage1.completionTokens + usage2.completionTokens,
-            totalTokens: usage1.totalTokens + usage2.totalTokens,
-        };
+        conversationContents.push({
+            role: 'user',
+            parts: functionResponseParts,
+        });
+    }
 
+    // Fallback jika loop berakhir tanpa text reply
+    if (lastFnName && lastToolResponse) {
+        const fnName = lastFnName;
+        const toolResponse = lastToolResponse;
         let fallbackReply = '';
         // Fallback jika step 2 gagal / timeout: berikan balasan langsung berdasarkan hasil tool
         if (toolResponse.success) {
@@ -1527,23 +1579,12 @@ Gaya Bahasa:
             toolName: fnName,
             toolSuccess: Boolean(toolResponse?.success),
             toolData: toolResponse,
+            toolTrace,
+            artifacts: collectedArtifacts,
         };
     }
 
-    // Jika tidak ada tool call, kembalikan teks balasan langsung + metadata
-    const reply = firstPart?.text?.trim();
-    if (!reply) {
-        throw new Error('Gemini API merespons dengan konten kosong.');
-    }
-
-    return {
-        reply,
-        usage: usage1,
-        model: modelName,
-        toolName: null,
-        toolSuccess: null,
-        toolData: null,
-    };
+    throw new Error('Gemini API merespons dengan konten kosong setelah eksekusi loop.');
 }
 
 /**

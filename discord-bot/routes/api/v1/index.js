@@ -17,6 +17,7 @@ const syncRoutes = require('./sync');
 const mediaRoutes = require('./media');
 const systemRoutes = require('./system');
 const dashboardRoutes = require('./dashboard');
+const workspaceRoutes = require('./workspace');
 
 // Mounting seluruh router modular V3 di bawah /api/v1/
 router.use('/dashboard', dashboardRoutes);
@@ -35,6 +36,7 @@ router.use('/devices', devicesRoutes);
 router.use('/approvals', approvalsRoutes);
 router.use('/sync', syncRoutes);
 router.use('/media', mediaRoutes);
+router.use('/workspace', workspaceRoutes);
 router.use('/system', systemRoutes);
 
 module.exports = router;
